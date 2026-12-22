@@ -264,7 +264,7 @@ void RADIO_Apply(void)
 		IO_Amp(AUDIO_BEEP, false);
 	}
 	BK4819_SetFrequency(rx_freq());
-	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow || RADIO_IsAm());
+	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow);
 	demod(demod_of());
 	if (s_demod == D_USB)
 		BK4819_WriteRegister(0x43, 0x3658);   /* 3 kHz, 6.25 kHz mode, audio to 2.5 kHz */
