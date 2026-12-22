@@ -90,7 +90,7 @@ static void front_end(Band_t band, bool tx)
 		BK4819_SetGpio(BK4819_GPIO_TX_VHF, false);
 		BK4819_SetGpio(BK4819_GPIO_TX_UHF, false);
 		GPIO_Write(PIN_RX_FRONT, !uhf_rx);
-		BK4819_SetGpio(BK4819_GPIO_RX_UHF, uhf_rx);
+		BK4819_SetGpio(BK4819_GPIO_RX_UHF, uhf_rx || gVariantKind == SYS_KIND_NRFB);
 	}
 }
 
