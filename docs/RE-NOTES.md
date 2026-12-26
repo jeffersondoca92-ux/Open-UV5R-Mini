@@ -559,6 +559,32 @@ Ours: `FLASH_DropCache` in `src/driver/flash.c`. Not tried on a radio yet.
 | RF supply (VDC13) | stock's clock start-up (`sub_01E699A6`) sets P33 `P3_ANA_CON6` bits 0-2 (VDC13_VOL_SEL) to 7 = 1.40 V and `P3_ANA_CON9` bits 0-3 (SYSVDD) to 7, later raised with the CPU clock (table at `0x01E69D5E`: 7, 8, 10, 14). The bootloader leaves VDC13 at 3 = 1.20 V (our radio read `P3_ANA_CON6` = 0x0B, `CON9` = 0x19). Setting 1.40 V live: a local station's RSSI -40 → -32, pilot 19 → 24 dB over the floor, clicks halved. `WLDO06_EN` (`P3_ANA_CON1` bit 3, off) made no clear difference |
 | RDS | present on a local station (RSSI -37): a pilot-locked BPSK carrier at 57 kHz with the carrier suppressed (squared-signal lock 0.14-0.23 against 0.02 noise, no tone). Too weak to decode bits in 2.2 s captures (about -5 dB in its band); needs a stronger signal or better antenna. Capture: the 57 kHz band mixed down on the radio (oscillator, CIC2 / 128 to 4.7 kHz complex), decoded on the PC with `tools/rds_decode.py` |
 
+#### NRFB V0.05 HW1.7: FM SEEK (2026-12-25)
+
+Compared the supplied V0.05 app (SHA-256 9fe111ce6b28aec6bad86f8e73b07c261254c0c4a0d92dad82c1ffd64181f4df)
+with BR23 SDK fdc018de81629e21e594d677cf05f87d288be0f0. The V0.05 driver table at 0x01E00674 names
+fm_inside. Its tuning wrapper at 0x01E3DE4C scales 10 kHz to kHz and calls 0x02003950.
+
+- Stock start (0x01E4B718, 0x01E4B932) sets scan state nonzero, calls the equivalent of
+  fm_inside_trim(origin) and schedules the first probe with argument 20. The seek callback at
+  0x01E4C810 increments/decrements 100 kHz in 87.5–108 MHz, sets the scan origin at a band wrap
+  (0x01E4C846/0x01E4C860), stops on a nonzero detector return or a complete loop, and clears scan state.
+- The stock status getter 0x01E3DE3E returns the scan byte from its FM context. The RAM detector
+  calls it at 0x02003C14 and either updates adjacent-channel history or clears it. The SDK
+  fm_scan_channal_cnr has the same structure. Its status also selects cached CNR/RSSI readings.
+- The two IF probes each make ten ADC_CON samples (0x0200398C–0x02003BAC). The power/noise averages
+  discard both extrema; CNR and the average 11-bit counter are checked in both IFs. The configured
+  counter window is 400–600, CNR 2, IF mode 3; 96/108 MHz have special CNR offsets. Scan mode
+  adds comparisons against earlier power/noise and an origin-dependent exception, not just RSSI.
+  Stock and Open use the same four IO-control initialization calls (V0.05 0x01E3D1D8–0x01E3D216).
+- Stock waits via 0x01E3D150 (tick-based) and 0x01E3CD2C (busy loop). SDK fm_scan_channal_cnr
+  has 22 delay_2ms(1) calls across the two IF probes, nominally 44 ms before other overhead;
+  the glue calls SYSTEM_DelayMs. No RF hardware timing measured. The stock scheduling argument
+  20 is not an observed 20 ms pause.
+- Ours (`FMRX_Seek`) sets the scan status only around each probe and saves the origin, without stock's initial AGC trim
+  (the SDK's `fm_init` already calls `fm_agc`). Thresholds and scan range are as before. Reported working on one NRFB
+  V0.05 HW1.7 radio (2026-12-25), where without the status no station was found. Not tried on NRF.
+
 #### FM receiver: what our FM radio is built on (2026-11-24)
 
 | What | Found |
@@ -963,7 +989,7 @@ Two reads identical. The contents are **not encrypted**.
 | `0x00F000`–`0x00F280` | per-radio calibration (inside the settings range; see "Calibration" in the peripheral sweep) |
 | `0x010000`–`0x08C000` | font and icon bitmaps |
 | `0x0C4000`–`0x0D0000` | RGB565 picture data |
-| `0x100000`–`0x200000` | blank |
+| `0x100000`–`0x200000` | blank (Open's apps go there; on one NRFB radio another firmware had left data there, [PATCH-UPDATE](PATCH-UPDATE.md)) |
 
 The theme record at `0xB000` (`SYS_FEATURE_THEME`, `ui/theme.c`) was outside the write fence until 2026-12-11. It is
 `'T' 'H' 'M' '1'`, then version 3, the count 10, ten RGB565 colors low byte first (the `THEME_*` order of
@@ -1111,6 +1137,29 @@ Every build uses it since 1.0.1 (before, only DEBUGGING builds): MENU → ABOUT,
 `reboot_to_rescue`): the cable UART gives the USB pins back, 1 s for the PC to see the line let go, then the tag and the
 soft reset. On Sean's radio a first try (debug build) restarted but the PC found nothing; the USB pins are given
 back since. Not yet seen to work, and not tried in a release build.
+
+## NRFB V0.05 loader verification
+
+[Two reports on #85](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/pull/85)
+describe a separate serial problem. On Windows with a PL2303, every pySerial
+timeout assignment reconfigured the port during a transfer. The Python flasher
+opens the port in nonblocking mode and waits against a monotonic deadline.
+A damaged request length of 0x0209 also stalled a CH340 session. Both hosts
+limit incoming request lengths to 256 bytes. This limit only applies to the
+radio-to-host direction.
+
+The recorded V0.05 recovery starts with two 9600-baud greetings and a
+read at offset 0 for 512 bytes. The [optional cable check](NRFB05-RECOVERY.md#optional-cable-check-in-the-browser)
+uses the padded greetings reported by everythingsaspringpod. This version
+uses synthetic padding and one fixed rate. Only the original short greetings
+were captured on our radio.
+
+In the 1.1.2 UART loader model, a payload CRC mismatch at RAM `0xC6F4`
+returns 20, mapped to `0x88` at `0xC74E`. A zero word at entry offset
+14 continues to the next area. The tone header at SoC `0x7BE4C` covers
+data up to `0x939FC` exclusive. A cable update ends at `0x7C000`.
+On one GT-5R Mini, the retained bytes accounted for a CRC mismatch
+measured twice after [recovery](NRFB05-RECOVERY.md).
 
 ## Bootloader: what it checks before it starts the app (2026-11-28)
 

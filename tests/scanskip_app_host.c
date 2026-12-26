@@ -3,6 +3,7 @@
 #include <string.h>
 #include "radio/scanskip.h"
 #include "radio/scan.h"
+#include "lang/lang.h"
 #include "radio/radio.h"
 #include "store/settings.h"
 #include "app/keys.h"
@@ -48,6 +49,7 @@ int STORE_Put(uint32_t addr, const uint8_t in[CHANNEL_SIZE]) {
 uint32_t SYSTEM_Ms(void) { return now; }
 RadioState_t RADIO_State(void) { return state; }
 void RADIO_Monitor(bool on) { (void)on; }
+static void dw_end(void) {}
 bool RADIO_MonitorOn(void) { return false; }
 void RADIO_Apply(void) { }
 void RADIO_Beep(uint16_t hz, uint16_t ms) { (void)hz; (void)ms; }
@@ -81,6 +83,10 @@ int main(void) {
         gStock.raw[SET_DISP_A] = 1; gStock.raw[SET_DISP_B] = 2;
         assert(!display_load() && s_display[0] == 1 && s_display[1] == 2);
     }
+    /* never chosen (no display record): NAME + FREQ, and nothing to save */
+    memset(record, 0, sizeof record);
+    gStock.raw[SET_DISP_A] = gStock.raw[SET_DISP_B] = 0;
+    assert(!display_load() && s_display[0] == 3 && s_display[1] == 3);
     gStock.raw[SET_DISP_A] = gStock.raw[SET_DISP_B] = 3;
     assert(display_load() && s_display[0] == 3 && s_display[1] == 3);
     assert(gStock.raw[SET_DISP_A] == 0 && gStock.raw[SET_DISP_B] == 0);
