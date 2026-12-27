@@ -720,7 +720,7 @@ static void side_view(UiSide_t *u, uint8_t n, const Vfo_t *vf, bool mr, int ch, 
 		}
 	}
 	u->am = vf->mod == MOD_USB ? 2 : vf->mod == MOD_AM || (vf->mod == MOD_AUTO && vf->freq >= 10800000u && vf->freq < 13600000u);
-	u->narrow = vf->narrow || u->am;
+	u->narrow = vf->narrow;
 	u->wfm = bc_mode(vf);
 	{
 		const char *m = mode_name(s_mode[n]);
