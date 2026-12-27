@@ -106,7 +106,7 @@ void CALIB_Squelch(uint32_t freq_10hz, uint8_t level, uint8_t *open, uint8_t *cl
 			off = s_cal[0x100 + clampi((mhz - 200) / 5, 0, 12)];
 		else
 			off = s_cal[0xF0 + clampi((mhz - 130) / 5, 0, 9)];
-		if (mhz < 130 || (mhz >= 180 && mhz < 200)) {
+		if (mhz >= 180 && mhz < 200) {   /* air band (under 130 MHz) follows the chosen level, unlike stock */
 			o = s_cal[0xC9] - s_cal[0xF0];   /* stock sub_01E50F1C: entry 0 of the VHF offsets, not the indexed one */
 			c = o - 3;
 		} else {
