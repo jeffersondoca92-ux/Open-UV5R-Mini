@@ -91,7 +91,7 @@ static void front_end(Band_t band, bool tx)
 		BK4819_SetGpio(BK4819_GPIO_TX_VHF, false);
 		BK4819_SetGpio(BK4819_GPIO_TX_UHF, false);
 		GPIO_Write(PIN_RX_FRONT, !uhf_rx);
-		BK4819_SetGpio(BK4819_GPIO_RX_UHF, uhf_rx || gVariantKind == SYS_KIND_NRFB);
+		BK4819_SetGpio(BK4819_GPIO_RX_UHF, uhf_rx);
 	}
 }
 
@@ -446,7 +446,7 @@ void RADIO_ProbeListen(uint32_t f)
 	s_probe_band = band_of(f);
 	front_end(s_probe_band, false);
 	BK4819_SetFrequency(f);
-	BK4819_SetFilterBandwidth(am);
+	BK4819_SetFilterBandwidth(gVfo.narrow);
 	BK4819_SetVolume(gVfo.volume);
 	BK4819_CssOff();
 	BK4819_RxOn();
@@ -537,7 +537,7 @@ static bool peek_open(void)
 	uint16_t bw = BK4819_ReadRegister(0x43);
 	unsigned run = 0;
 
-	BK4819_SetFilterBandwidth(gVfo.narrow || RADIO_IsAm());
+	BK4819_SetFilterBandwidth(gVfo.narrow);
 	squelch_levels();
 	SYSTEM_DelayUs(15000);
 	for (unsigned n = 0; n < 9u && run < 4u; n++) {
@@ -604,7 +604,7 @@ bool RADIO_ProbeWatch(void)
 		front_end(band_of(gVfo.freq), false);
 		s_probe_band = band_of(gVfo.freq);
 		BK4819_SetFrequency(gVfo.freq);
-		BK4819_SetFilterBandwidth(gVfo.narrow || RADIO_IsAm());
+		BK4819_SetFilterBandwidth(gVfo.narrow);
 		css_set(tone);
 		BK4819_RxOn();
 		s_rx_asleep = false;
@@ -1065,7 +1065,7 @@ static bool cw_receive_gap(void)
 	BK4819_WriteRegister(BK4819_REG_40, s_cw_tx.r40);
 	BK4819_WriteRegister(BK4819_REG_50, s_cw_tx.r50);
 	BK4819_SetFrequency(rx_freq());
-	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow || RADIO_IsAm());
+	BK4819_SetFilterBandwidth(s_overlay || gVfo.narrow);
 	demod(demod_of());
 	if (s_demod == D_USB)
 		BK4819_WriteRegister(0x43, 0x3658);
