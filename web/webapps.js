@@ -1,15 +1,19 @@
 // Web pages of apps: shown under the link bar while their app is open on the radio (docs/WEB-APPS.md).
-import { openApp, radioName, sendable } from './lib/webapp.js';
+import { stayOn } from './lib/awake.js';
+import { keepKey, keepable, openApp, radioName, sendable } from './lib/webapp.js';
 
 const $ = id => document.getElementById(id);
-let link = null, list = {}, shown = '', closed = '', timer = null, busy = () => false, asking = false, seen = 0;
+let link = null, list = {}, shown = '', closed = '', timer = null, busy = () => false, asking = false, seen = 0, free = null;
 const ready = fetch('webapps/index.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {})).then(j => { list = j.apps || {}; }).catch(() => {});
 
 const named = open => Object.keys(list).find(n => radioName(n) === open) || '';
 export const hasPage = name => !!list[name];
 
+const sleep = () => { free?.(); free = null; };   // the phone's screen may go off again
+
 function hide() {
   shown = '';
+  sleep();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   $('web-app').hidden = true;
   $('web-frame').srcdoc = '';
@@ -17,6 +21,7 @@ function hide() {
 
 async function show(name) {
   shown = name;
+  sleep();                               // the page before it asked, not this one
   try {
     const r = await fetch('webapps/' + list[name].file, { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
@@ -56,7 +61,22 @@ export async function openOnRadio(name) {
 
 addEventListener('message', async e => {
   const f = $('web-frame'), m = e.data;
-  if (e.source !== f.contentWindow || !shown || !link || m?.radio !== 'send') return;
+  if (e.source !== f.contentWindow || !shown) return;
+  if (m?.radio === 'save') {
+    if (keepable(m.text)) try { localStorage.setItem(keepKey(shown), m.text); } catch { /* full, or a private window */ }
+    return;
+  }
+  if (m?.radio === 'load') {
+    let text = '';
+    try { text = localStorage.getItem(keepKey(shown)) || ''; } catch { /* a private window */ }
+    return f.contentWindow.postMessage({ radio: 'reply', id: m.id, lines: [text] }, '*');
+  }
+  if (m?.radio === 'awake') {              // only while this page is up: hide()
+    if (m.on === true) free ||= stayOn();
+    else sleep();
+    return;
+  }
+  if (!link || m?.radio !== 'send') return;
   const reply = o => f.contentWindow?.postMessage({ radio: 'reply', id: m.id, ...o }, '*');
   if (busy()) return reply({ error: 'the radio is busy' });
   if (!sendable(m.text)) return reply({ error: 'one line of up to 180 plain characters' });

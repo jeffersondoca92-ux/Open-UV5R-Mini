@@ -4,10 +4,12 @@
 #include "app/app.h"
 #include "app/battery.h"
 #include "app/keys.h"
+#include "app/launch.h"
 #include "app/monitor.h"
 #include "app/scratch.h"
 #include "app/version.h"
 #include "bsp/ac695n.h"
+#include "bt/bt.h"
 #include "driver/crash.h"
 #include "driver/extflash.h"
 #include "driver/flash.h"
@@ -25,7 +27,7 @@
 #define SILENT_MS  20000u                /* nothing for this long: the transfer is over */
 
 enum { IDLE, ASK, GO, NO };
-enum { T_NONE, T_SYS, T_MOD, T_SHELF, T_XBIG };   /* T_XBIG: for the shelf, bigger than gScratch (SHELF_Begin) */
+enum { T_NONE, T_SYS, T_MOD, T_SHELF, T_XBIG, T_ONCE };   /* T_XBIG: for the shelf, bigger than gScratch (SHELF_Begin) */
 
 static uint8_t  s_state, s_kind;         /* the question; what is coming in */
 static bool     s_open, s_changed, s_patch;   /* the screen is up; something to restart for; a patch is ready */
@@ -198,7 +200,7 @@ static void info(void)
 {
 	const SysHead_t *sys = (const SysHead_t *)(uintptr_t)MAP_SYSTEM;
 	const ModHead_t *h;
-	char b[160], *o;                     /* the @sys line: up to 98 characters and a build name of up to 39 */
+	char b[160], *o;                     /* the @sys line: up to 107 characters and a build name of up to 39 */
 
 	o = phex(put(b, "@sys kind="), sys->kind, 2);
 	o = phex(put(o, " layout="), MAP_LAYOUT, 2);
@@ -208,6 +210,7 @@ static void info(void)
 	o = phex(put(o, " stage="), MAP_STAGE_LEN, 6);
 	o = APPS_PutInt(put(o, " batt="), BATTERY_Raw() ? BATTERY_Percent() : -1);
 	o = put(put(o, " ahead="), UPD_AHEAD);
+	o = phex(put(o, " caps="), BT_Caps() | (APP_FMTX_ENABLE ? 0x100u : 0u) | (SETTINGS_ENABLE_SAVE ? 0x200u : 0u), 3);   /* what its Bluetooth can do (bt/bt.h), FM broadcast transmit, and `once`: for the Apps page */
 	put(put(o, " build="), VERSION_Build());
 	MON_Line(b);
 	for (int i = 0; (h = MODULES_Head(i)) != 0; i++) {
@@ -262,6 +265,7 @@ static void info(void)
 #define UNITS ((MAP_MODULES_END - MAP_MODULES) / MAP_UNIT)
 static uint8_t s_own[UNITS];             /* whose each unit is: 1 + the owner's first unit; 0 = free */
 static bool    s_own_set;
+static bool    s_run;                    /* `done` opens the app that came with `once` */
 
 static void own(uint32_t at, uint32_t units)
 {
@@ -644,11 +648,41 @@ static int stage_page(uint32_t at, const uint8_t *p)
 #endif
 }
 
+/* `once`: an app comes straight into its place in the main flash, which the radio chose (@up at ADDR) and the page made its
+ * addresses for. Its first page, with the header, waits in gScratch until the rest is seen to be right. */
+static bool once_page(uint32_t at)
+{
+	if (!at) {
+		for (unsigned i = 0; i < 256u; i++)
+			gScratch[i] = s_page[i];
+		return true;
+	}
+	PATCH_Crypt(MAP_FL(s_at) + at, s_page, 256);
+	return page(MAP_FL(s_at) + at, s_page);
+}
+
+static const char *once_write(uint32_t crc)
+{
+	uint32_t n = s_len < 256u ? s_len : 256u;
+	const char *why;
+
+	FLASH_DropCache(s_at, (s_len + MAP_SECTOR - 1u) & ~(MAP_SECTOR - 1u));
+	if (PATCH_Crc32(PATCH_Crc32(0, gScratch, n), (const uint8_t *)(uintptr_t)(s_at + n), s_len - n) != crc)
+		return "crc";
+	if ((why = SHELF_OnceFits((const ModHead_t *)(void *)gScratch, s_at, s_len, xbig_ok)) != 0)
+		return why;
+	PATCH_Crypt(MAP_FL(s_at), gScratch, 256);
+	if (!page(MAP_FL(s_at), gScratch))
+		return s_fl;
+	FLASH_DropCache(s_at, MAP_SECTOR);
+	return SHELF_OnceSet(s_at, crc);
+}
+
 static bool take(uint8_t v)
 {
 	if (s_off >= s_len)
 		return false;
-	if (s_kind != T_SYS && s_kind != T_XBIG)
+	if (s_kind != T_SYS && s_kind != T_XBIG && s_kind != T_ONCE)
 		gScratch[s_off++] = v;
 	else {
 		s_page[s_off & 255u] = v;
@@ -659,7 +693,7 @@ static bool take(uint8_t v)
 				return SHELF_Page(at, s_page, s_off - at) == 0;
 			for (uint32_t i = s_off - at; i < 256u; i++)
 				s_page[i] = 0xFF;
-			if (stage_page(at, s_page))
+			if (s_kind == T_ONCE ? !once_page(at) : stage_page(at, s_page) != 0)
 				return false;
 		}
 	}
@@ -750,6 +784,7 @@ static bool allowed(void)
 
 static bool deleting(void);
 static bool erasing(void);
+static bool running(void);
 
 /* ------------------------------------------------------------------ an apps area that isn't ours (module/shelf.h) */
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -822,7 +857,7 @@ static bool auto_ok(const char *s)
 		return true;
 	if (!gUpdAuto || MON_OnBt())
 		return false;
-	if (is(s, "xmod") || is(s, "end"))
+	if (is(s, "xmod") || is(s, "once") || is(s, "end"))
 		return true;
 	return gUpdAuto >= 2u && (is(s, "mod") || (is(s, "sys") && s_want_sys));
 }
@@ -832,7 +867,8 @@ bool UPD_Command(const char *s)
 	uint32_t v[7];
 	const char *why;
 
-	s_last_ms = gAppsUptimeMs;
+	if (s_kind == T_NONE || !is(s, "state"))   /* a PC that only asks how it goes sends nothing: the transfer still ends (SILENT_MS) */
+		s_last_ms = gAppsUptimeMs;
 	if (is(s, "d"))
 		return data(s + 1);
 	if (is(s, "info")) {
@@ -854,6 +890,7 @@ bool UPD_Command(const char *s)
 	}
 	if (is(s, "ask")) {
 		unsigned n = 0;
+		bool was = running();            /* a yes to running one is no yes to installing, and the other way round */
 		s += 3;
 		if (!hex(&s, &v[0]) || !hex(&s, &v[1]))
 			return false;
@@ -861,9 +898,10 @@ bool UPD_Command(const char *s)
 		for (; s[n] && n < sizeof s_label - 1u; n++)
 			s_label[n] = s[n] >= 'a' && s[n] <= 'z' ? (char)(s[n] - 32) : s[n];
 		s_label[n] = 0;
+		s_kind = T_NONE;                     /* the PC starts over: what was still coming in is not going to */
 		s_want_sys = (uint8_t)v[0];
 		s_want_mods = (uint8_t)v[1];
-		if (s_state == GO && !s_auto && gAppsUptimeMs - s_go_ms <= CONSENT_MS && s_open && !erasing())
+		if (s_state == GO && !s_auto && gAppsUptimeMs - s_go_ms <= CONSENT_MS && s_open && !erasing() && !was && !running())
 			return true;                 /* already yes; never for an erase: that is asked on its own screen */
 		s_state = ASK;
 		s_msg = 0;
@@ -901,6 +939,9 @@ bool UPD_Command(const char *s)
 			s_msg = TR_RESTARTING;
 			s_restart_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
 		} else {
+			if (s_run && SHELF_Once())       /* no restart: it opens once this screen has closed */
+				LAUNCH_Open(SHELF_Once()->id);
+			s_run = false;
 			s_state = IDLE;
 			s_show = false;
 		}
@@ -910,6 +951,8 @@ bool UPD_Command(const char *s)
 		return false;
 	if (!auto_ok(s))
 		return fail(TR_PRESS_MENU_2);
+	if (is(s, "once") != running() && !is(s, "end") && !is(s, "try"))   /* what the screen asked, and nothing else */
+		return fail("ask first");
 	if (is(s, "try")) {
 		try_write();
 		return true;
@@ -968,6 +1011,32 @@ bool UPD_Command(const char *s)
 		s_msg = "APP";
 		return true;
 	}
+	if (is(s, "once")) {                 /* an app to run without installing it (module/shelf.h) */
+		s += 4;
+		if (!hex(&s, &v[0]))
+			return false;
+		if (v[0] < sizeof(ModHead_t) || v[0] > MAP_BIG_LEN)
+			return fail("no room");
+		if (s_patch || s_changed)            /* the list of apps is about to be made again */
+			return fail("restart first");
+		SHELF_OnceDrop();
+		if ((s_at = MODULES_OncePlace(v[0])) == 0)
+			return fail("no room");
+		if (!erase(MAP_FL(s_at), (SHELF_Foot(v[0], 1u) + MAP_SECTOR - 1u) & ~(MAP_SECTOR - 1u)))
+			return fail(s_fl);
+		{
+			char t[24];
+			phex(put(t, "@up at "), s_at, 8);
+			MON_Line(t);
+		}
+		s_len = v[0];
+		s_off = 0;
+		s_kind = T_ONCE;
+		s_reason = 0;
+		s_run = false;
+		s_msg = "APP";
+		return true;
+	}
 	if (is(s, "xrm")) {
 		s += 3;
 		if (!hex(&s, &v[0]))
@@ -981,7 +1050,12 @@ bool UPD_Command(const char *s)
 	if (is(s, "end")) {
 		if (s_kind == T_NONE || s_off != s_len)
 			return fail("not all there");
-		why = s_kind == T_SYS ? sys_ready() : s_kind == T_SHELF ? shelf_write() : s_kind == T_XBIG ? xbig_write() : mod_write();
+		if (s_kind == T_ONCE) {
+			s += 3;
+			why = hex(&s, &v[0]) ? once_write(v[0]) : "crc";
+			s_run = !why;
+		} else
+			why = s_kind == T_SYS ? sys_ready() : s_kind == T_SHELF ? shelf_write() : s_kind == T_XBIG ? xbig_write() : mod_write();
 		s_kind = T_NONE;
 		s_last_ms = gAppsUptimeMs;
 		s_msg = why ? TR_FAILED : TR_OK;
@@ -1046,6 +1120,12 @@ static bool deleting(void)
 	return true;
 }
 
+/* the PC wants to run an app without installing it: "RUN: SNAKE" */
+static bool running(void)
+{
+	return s_label[0] == 'R' && s_label[1] == 'U' && s_label[2] == 'N' && s_label[3] == ':';
+}
+
 /* the PC wants to erase the apps area: "ERASE APPS AREA" */
 static bool erasing(void)
 {
@@ -1060,7 +1140,7 @@ static bool erasing(void)
 static void draw(bool full)
 {
 	char b[24], *o;
-	bool del = deleting(), era = erasing();
+	bool del = deleting(), era = erasing(), run = running();
 
 	if (full) {
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
@@ -1101,12 +1181,12 @@ static void draw(bool full)
 		UI_PrintPadded(s_notes > s_note_top + NOTE_SHOWN ? TR_DOWN : "", 98, 117, COLOR_DIM, COLOR_BG, 5);
 		return;
 	}
-	UI_PrintPadded(!del ? TR_UPDATE_AVAILABLE : s_want_mods > 1u ? TR_DELETE_THESE_APPS : TR_DELETE_THIS_APP, 2, 15, COLOR_WARN, COLOR_BG, 21);
-	UI_PrintPadded(del ? s_label + 7 : s_label, 2, 26, COLOR_TEXT, COLOR_BG, 21);
+	UI_PrintPadded(run ? TR_RUN_NO_INSTALL : !del ? TR_UPDATE_AVAILABLE : s_want_mods > 1u ? TR_DELETE_THESE_APPS : TR_DELETE_THIS_APP, 2, 15, COLOR_WARN, COLOR_BG, 21);
+	UI_PrintPadded(del ? s_label + 7 : run ? s_label + 5 : s_label, 2, 26, COLOR_TEXT, COLOR_BG, 21);
 	o = b;
 	for (const char *q = s_want_sys ? s_want_mods ? TR_SYSTEM_2 : TR_SYSTEM : ""; *q; )
 		*o++ = *q++;
-	if (s_want_mods && (!del || s_want_mods > 1u)) {
+	if (s_want_mods && !run && (!del || s_want_mods > 1u)) {
 		o = APPS_PutInt(o, s_want_mods);
 		for (const char *q = s_want_mods == 1u ? TR_APP : TR_APPS_2; *q; )
 			*o++ = *q++;
@@ -1115,7 +1195,7 @@ static void draw(bool full)
 	UI_PrintPadded(b, 2, 36, COLOR_INFO, COLOR_BG, 21);
 	for (unsigned r = 0; r < NOTE_SHOWN; r++)
 		UI_PrintPadded(s_note_top + r < s_notes ? s_note[s_note_top + r] : "", 2, (uint8_t)(49u + 10u * r), COLOR_TEXT, COLOR_BG, 21);
-	UI_PrintPadded(del ? TR_MENU_DELETE : TR_MENU_INSTALL, 2, 107, COLOR_TEXT, COLOR_BG, 14);
+	UI_PrintPadded(del ? TR_MENU_DELETE : run ? TR_MENU_RUN : TR_MENU_INSTALL, 2, 107, COLOR_TEXT, COLOR_BG, 14);
 	UI_PrintPadded(del ? TR_EXIT_KEEP : TR_EXIT_LATER, 2, 117, COLOR_TEXT, COLOR_BG, 14);
 	UI_PrintPadded(s_note_top ? TR_UP : "", 98, 107, COLOR_DIM, COLOR_BG, 5);
 	UI_PrintPadded(s_notes > s_note_top + NOTE_SHOWN ? TR_DOWN : "", 98, 117, COLOR_DIM, COLOR_BG, 5);
@@ -1142,7 +1222,9 @@ static void leave(void)                      /* a transfer under way is dropped:
 
 static AppsResult_t key(KEY_Code_t k)
 {
-	if (UPD_Busy() || KEYBOARD_Poll() == KEY_INVALID)   /* only the radio's own keys answer */
+	if (s_restart_ms || KEYBOARD_Poll() == KEY_INVALID)   /* only the radio's own keys answer */
+		return APPS_STAY;
+	if (UPD_Busy() && k != KEY_ACT_EXIT)     /* EXIT cancels, as the screen says: leave() */
 		return APPS_STAY;
 	if (s_state == ASK && k == KEY_ACT_MENU) {
 		s_state = GO;

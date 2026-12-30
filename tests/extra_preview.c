@@ -171,6 +171,7 @@ uint16_t BK4819_TakeFlags(uint16_t f)
 uint16_t BK4819_GetRSSI(void) { return 60; }
 
 #include APPFILE
+const void *SYS_Feature(uint16_t id, uint16_t rev) { (void)id; (void)rev; return 0; }   /* an older system: an app without storage */
 
 static const struct { const char *name; KEY_Code_t k; } KEYS[] = { { "UP", KEY_ACT_UP }, { "DOWN", KEY_ACT_DOWN }, { "MENU", KEY_ACT_MENU },
 	{ "EXIT", KEY_ACT_EXIT }, { "STAR", KEY_STAR }, { "HASH", KEY_HASH }, { "VM", KEY_VM }, { "AB", KEY_AB }, { "0", KEY_0 }, { "1", KEY_1 },

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openApp, radioName, sendable } from '../web/lib/webapp.js';
+import { keepKey, keepable, openApp, radioName, sendable } from '../web/lib/webapp.js';
 
 let bad = 0;
 const check = (ok, what) => { bad += !ok; console.log((ok ? 'ok    ' : 'FAIL  ') + what); };
@@ -13,6 +13,8 @@ check(openApp(['state screen APP app WEB_DEMO ch 0']) === 'WEB_DEMO' && openApp(
 check(radioName('NIGHT VISION') === 'NIGHT_VISION', 'spaces as the radio writes them');
 check(sendable('hello 1') && !sendable('a\nkey MENU') && !sendable('a\rb') && !sendable('x'.repeat(181)) && !sendable(5) && !sendable('é'),
   'only one short plain line can be sent');
+
+check(keepable('x') && !keepable(5) && !keepable('x'.repeat(400001)) && keepKey('PAGER') === 'webapp:PAGER', 'what a page may keep, and where');
 
 const apps = mkdtempSync(join(tmpdir(), 'webapps-')), site = mkdtempSync(join(tmpdir(), 'site-'));
 for (const [dir, ts] of [['good', 'const n: number = 1; radio.send("x</script>" + n);'], ['bad', 'const = ;'], ['plain', null]]) {

@@ -1,5 +1,6 @@
 /* Open-UV5R-Mini: what the radio hears, to the phone. See app/audiolink.h. */
 #include "app/audiolink.h"
+#include "app/rxinput.h"
 #include "driver/wire.h"
 #include "radio/radio.h"
 
@@ -77,8 +78,25 @@ static void tap(const int16_t *x, uint32_t n)   /* the wire, 24 kHz, in its inte
 			continue;
 		s_n4 = 0;
 		s_dc += (s_sum - s_dc) >> 7;     /* the wire's rest, slowly */
-		put((s_sum - s_dc) / 2);         /* 4 samples of up to +-8192: about the range of 16 bits */
+		put((s_sum - s_dc) * 3);         /* 6 times their average: the voice came out far under the FM radio's. put() clips */
 		s_sum = 0;
+	}
+}
+
+/* the FM radio, 32 left/right frames at 37 500 a second, in its interrupt, down to 6 kHz: 4 samples of every 25, after two one-pole low-passes
+ * at about 2 kHz (what lies over 3 kHz would fold back as noise). The wire's variables: the two never run together. */
+void AUDIO_Fm(const int16_t *x)
+{
+	if (!s_on || s_wire)
+		return;
+	for (uint32_t i = 0; i < 32u; i++) {
+		s_sum += ((int32_t)x[2u * i] * 256 - s_sum) >> 2;
+		s_dc += (s_sum - s_dc) >> 2;
+		s_n4 = (uint8_t)(s_n4 + 4u);
+		if (s_n4 < 25u)
+			continue;
+		s_n4 = (uint8_t)(s_n4 - 25u);
+		put(s_dc >> 8);
 	}
 }
 
@@ -95,12 +113,14 @@ static void wire(bool on)
 {
 	if (on == s_wire)
 		return;
-	if (on) {
+	s_sum = s_dc = 0;
+	s_n4 = 0;
+	if (on)
+		s_wire = WIRE_StartRx(tap);
+	else {
+		WIRE_Stop();
 		s_sum = s_dc = 0;
 		s_n4 = 0;
-		s_wire = WIRE_Start(tap);
-	} else {
-		WIRE_Stop();
 		s_wire = false;
 	}
 }
@@ -109,6 +129,8 @@ void AUDIO_Release(void) { wire(false); }
 
 void AUDIO_Tick(bool may_wire)
 {
+	if (s_on && may_wire && (RADIO_State() == RADIO_RX || RADIO_State() == RADIO_RX_OPEN))
+		RXIN_Need();                     /* with a station on too: a constant one never closes the squelch, and Listen heard an absent wire */
 	wire(s_on && may_wire && RADIO_State() == RADIO_RX_OPEN && (s_wire || !WIRE_On()));
 }
 
@@ -130,6 +152,39 @@ void AUDIO_Stop(void)
 }
 
 bool AUDIO_On(void) { return s_on; }
+
+unsigned AUDIO_Raw(uint8_t *out)
+{
+	uint32_t at = s_out;
+	uint8_t d[4u + FRAME_B];
+	uint16_t f = (uint16_t)(at / FRAME_B % FRAMES);
+
+	if (!s_on || (s_in - at) < FRAME_B)
+		return 0;
+	d[0] = s_seq++;
+	d[1] = (uint8_t)s_st[f].pred;
+	d[2] = (uint8_t)((uint16_t)s_st[f].pred >> 8);
+	d[3] = s_st[f].index;
+	for (unsigned k = 0; k < FRAME_B; k++)
+		d[4u + k] = s_ring[(at + k) % RING];
+	s_out = at + FRAME_B;
+	/* at most 2 x 64 + 2 keys are no good, so one of the 256 is */
+	uint8_t key = 0;
+	for (unsigned k = 0; k < sizeof d;) {
+		uint8_t c = (uint8_t)(d[k] ^ key);
+		if (c == '\r' || c == '\n' || key == '\r' || key == '\n') {
+			key++;
+			k = 0;
+		} else
+			k++;
+	}
+	out[0] = '&';
+	out[1] = key;
+	for (unsigned k = 0; k < sizeof d; k++)
+		out[2u + k] = (uint8_t)(d[k] ^ key);
+	out[2u + sizeof d] = '\n';
+	return AUDIO_RAW;
+}
 
 bool AUDIO_Line(char *out)
 {

@@ -32,7 +32,8 @@ static char     s_pack[PACK_LINES * (AUDIO_LINE + 2u) + 1u] __attribute__((secti
 static uint16_t s_pack_n;
 
 /* where a streamed line goes: the sound's way (the page's, or Bluetooth when the AUDIO LINK app turned it on), else the picture's */
-static uint8_t way(void) { return AUDIO_On() ? (s_audio ? s_audio : 2u) : s_stream; }
+static uint8_t way(void) { return AUDIO_On() ? (s_audio == 1u ? 1u : 2u) : s_stream; }
+/* s_audio: 0 the radio's own AUDIO LINK or none, 1 by cable, 2 by Bluetooth in lines, 3 by Bluetooth as bytes */
 
 /* the LCD text shadow: 21 columns of 6 px, 32 rows of 4 px */
 #define SH_COLS 21u
@@ -218,6 +219,10 @@ static bool run(const char *s)
 		s_why = REMSET_Font(after(s));
 		return !s_why;
 	}
+	if (is(s, "theme")) {                /* the screen's colors, for the web page (app/remset.h) */
+		s_why = REMSET_Theme(after(s));
+		return !s_why;
+	}
 	if (is(s, "ping")) {
 		put(put(b, "@pong "), VERSION_Build());
 		MON_Line(b);
@@ -310,12 +315,16 @@ static bool run(const char *s)
 	if (is(s, "audio")) {                /* what the radio hears, to here (app/audiolink.h): !audio 1, !audio 0 */
 		s = after(s);
 		if (*s == '0') {
+			if (s_audio == 3u && s_out_i < s_out_n) {   /* the frame that waited: whole, before the reply */
+				(void)BT_Send((const uint8_t *)s_out + s_out_i, (uint16_t)(s_out_n - s_out_i));
+				s_out_i = s_out_n;
+			}
 			AUDIO_Stop();
 			s_audio = 0;
 			s_pack_n = 0;
-		} else if (*s == '1') {
+		} else if (*s == '1' || *s == '2') { /* 2: the page takes bytes over Bluetooth (AUDIO_Raw) */
 			AUDIO_Start();
-			s_audio = s_on_bt ? 2u : 1u;
+			s_audio = s_on_bt ? (*s == '2' ? 3u : 2u) : 1u;
 		}
 		MON_Line(AUDIO_On() ? "@audio 1" : "@audio 0");
 		return true;
@@ -464,11 +473,29 @@ void MON_Pump(void)
 			return;
 		}
 	}
-	for (unsigned chunks = 0; chunks < 6u; chunks++) {
+	/* with the FM radio on a pass takes some 18 ms, and 6 pieces of 20 bytes a pass were 60 % of the sound: as many as the link takes */
+	for (unsigned chunks = 0; chunks < (AUDIO_On() ? 30u : 6u); chunks++) {
 		int k;
 		uint8_t w = way();
 
-		if (s_out_i >= s_out_n && AUDIO_Line(s_out)) {   /* the sound first: it can't wait */
+		/* as bytes: the next 20 ms goes right after what is left, so that every packet leaves full. A part of a sound
+		 * frame waits for the next one (its last byte but one is never a '\r', unlike a line's), unless the picture
+		 * needs the way */
+		if (s_audio == 3u && w == 2u && s_out_n - s_out_i < 20) {
+			unsigned rest = (unsigned)(s_out_n - s_out_i);
+			uint8_t f[AUDIO_RAW];
+
+			if (AUDIO_Raw(f)) {
+				for (unsigned i = 0; i < rest; i++)
+					s_out[i] = s_out[s_out_i + i];
+				for (unsigned i = 0; i < AUDIO_RAW; i++)
+					s_out[rest + i] = (char)f[i];
+				s_out_n = (uint8_t)(rest + AUDIO_RAW);
+				s_out_i = 0;
+			} else if (rest && !pic && s_out_n >= 2u && s_out[s_out_n - 2u] != '\r')
+				return;
+		}
+		if (s_audio != 3u && s_out_i >= s_out_n && AUDIO_Line(s_out)) {   /* the sound first: it can't wait */
 			unsigned n = AUDIO_LINE;
 			s_out[n++] = '\r';
 			s_out[n++] = '\n';
@@ -497,7 +524,11 @@ void MON_Pump(void)
 		k = w == 2u ? BT_SendStart((const uint8_t *)s_out + s_out_i, (uint16_t)(s_out_n - s_out_i))
 		            : (int)UART_SendStart((const uint8_t *)s_out + s_out_i, (uint32_t)(s_out_n - s_out_i));
 		if (k < 0) {                         /* the phone is gone */
-			s_out_i = s_out_n;               /* the sound stays on (the app keeps it): it waits for a phone */
+			s_out_i = s_out_n;
+			if (s_audio >= 2u) {             /* a disconnected browser cannot release the DAC with !audio 0 */
+				AUDIO_Stop();                /* the radio's own AUDIO LINK (s_audio == 0) keeps waiting */
+				s_audio = 0;
+			}
 			if (s_stream) {
 				s_stream = 0;
 				PIC_Stop();

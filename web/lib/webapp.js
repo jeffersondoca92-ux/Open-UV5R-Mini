@@ -6,6 +6,11 @@ export const openApp = lines => (/(?:^| )screen APP app (\S+)/.exec(lines.join('
 
 export const radioName = name => name.replace(/ /g, '_');
 
+// what an app's page may keep in this browser (radio.save), and where: each app has its own, and no other place of the site's
+export const KEEP_MAX = 400000;
+export const keepKey = name => 'webapp:' + name;
+export const keepable = text => typeof text === 'string' && text.length <= KEEP_MAX;
+
 // what an app's page may send to its app: one line of printable ASCII, short enough for the radio's line buffer.
 // Never a command of its own: the page puts "app " in front.
 export const sendable = text => typeof text === 'string' && text.length <= 180 && /^[\x20-\x7e]*$/.test(text);

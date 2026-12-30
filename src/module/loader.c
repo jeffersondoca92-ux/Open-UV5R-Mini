@@ -284,6 +284,8 @@ static void leave_slot(uint8_t i)
 	APP_Evicted(s_app[i].def);
 	s_app[i].def = (const AppDef_t *)(const void *)s_app[i].shelf;
 	s_app[i].head = 0;
+	if (s_app[i].shelf == SHELF_Once())  /* there is no other copy of it */
+		s_app[i].flags |= MOD_F_HIDDEN;
 }
 
 void MODULES_Evict(void)
@@ -342,16 +344,27 @@ void MODULES_Reshelve(void)
 		if (!s_app[i].shelf)
 			s_app[n++] = s_app[i];
 	s_n = n;
-	for (int k = 0; SHELF_App(k); k++) {
+	for (int k = 0; ; k++) {
 		const ShelfApp_t *x = SHELF_App(k);
-		if (MODULES_Find(x->id) || s_n >= MODULES_MAX)   /* the main flash has it too: that one */
+		bool last = !x;                  /* after the shelf's, the one that is not installed */
+		if (last && !(x = SHELF_Once()))
+			break;
+		if (MODULES_Find(x->id) || s_n >= MODULES_MAX) {   /* the main flash has it too: that one */
+			if (last)
+				break;
 			continue;
+		}
 		add((const AppDef_t *)(const void *)x, 0, x->id, x->flags);
 		for (uint8_t i = 0; i < s_n; i++)
 			if (s_app[i].def == (const AppDef_t *)(const void *)x)
 				s_app[i].shelf = x;
+		if (last)
+			break;
 	}
 	match();
+	for (uint8_t i = 0; i < s_n; i++)    /* the one that is not installed: its place was taken */
+		if (s_app[i].shelf && !s_app[i].head && s_app[i].shelf == SHELF_Once())
+			s_app[i].flags |= MOD_F_HIDDEN;
 }
 
 /* what sector c holds: 0xFF free, 0xFE kept (an app of the main flash, one in the background), else the index of a copy */
@@ -402,6 +415,23 @@ static int place(uint32_t n, int only, const AppDef_t *bg)
 	return best;
 }
 
+uint32_t MODULES_OncePlace(uint32_t size)
+{
+	const AppDef_t *bg = APP_BackgroundDef();
+	uint32_t n = (SHELF_Foot(size, 1u) + MAP_SECTOR - 1u) / MAP_SECTOR;
+	int c = place(n, -1, bg);
+
+	if (c < 0)
+		return 0;
+	for (uint32_t k = 0; k < n; k++) {
+		uint8_t o = owner((uint32_t)c + k, bg);
+		if (o < s_n)
+			leave_slot(o);
+	}
+	s_next = (uint8_t)(((uint32_t)c + n) % C_ALL);
+	return c_addr((uint32_t)c);
+}
+
 const AppDef_t *MODULES_Ready(const AppDef_t *def, const char **why)
 {
 	*why = 0;
@@ -417,6 +447,10 @@ const AppDef_t *MODULES_Ready(const AppDef_t *def, const char **why)
 				if ((f < MAP_BIG || SHELF_StageFree()) && SHELF_Stamped(a, f, &gen))
 					return def;
 				leave_slot(i);
+			}
+			if (a == SHELF_Once()) {
+				*why = TR_APP_NOT_INSTALLED;
+				return 0;
 			}
 			if (!SHELF_Relocs(a)) {          /* made for its run slot only */
 				uint32_t r = SHELF_SlotOf(a);

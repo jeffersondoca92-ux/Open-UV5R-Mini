@@ -4,8 +4,10 @@
 //   working.begin('Updating the radio'); working.say('Sending'); working.progress(5, 10); working.wait(); working.line('...');
 //   working.end('Done', 'good')
 
+import { refused, stayOn } from './awake.js';
+
 const ID = 'working-pop';
-let pop = null, busy = false;
+let pop = null, busy = false, free = null;
 const stay = e => { e.preventDefault(); e.returnValue = ''; };
 
 function make(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -17,6 +19,9 @@ function dialog() {
   pop.setAttribute('aria-labelledby', ID + '-h');
   const h = make('h2'), msg = make('p', 'pop-msg'), bar = make('progress'), log = make('p', 'small pop-log');
   const warn = make('p', 'pop-warn', 'Do not leave this page while the flash is in progress.');
+  const dark = make('p', 'small', '');           // the phone would not keep its screen on
+  dark.hidden = true;
+  document.addEventListener('awake', () => { dark.textContent = refused(); dark.hidden = !refused(); });
   const close = make('button', '', 'Close'), acts = make('div', 'leaving-acts');
   h.id = ID + '-h';
   msg.setAttribute('aria-live', 'polite');
@@ -28,7 +33,7 @@ function dialog() {
   stop.type = 'button';
   stop.hidden = true;
   acts.append(close, stop);
-  pop.append(h, msg, bar, log, warn, acts);
+  pop.append(h, msg, bar, log, warn, dark, acts);
   pop.addEventListener('cancel', e => { if (busy) e.preventDefault(); });      // Esc does not close it while work is going on
   document.body.append(pop);
   pop.parts = { h, msg, bar, log, warn, close, stop };
@@ -41,6 +46,7 @@ export const working = {
   begin(title = 'Updating the radio', text = '') {
     const p = dialog().parts;
     busy = true;
+    free ||= stayOn();                   // a phone's screen going off would stop the transfer
     p.h.textContent = title;
     p.msg.textContent = text; p.msg.className = 'pop-msg';
     p.log.textContent = '';
@@ -76,6 +82,7 @@ export const working = {
     if (!busy) return;
     const p = pop.parts;
     busy = false;
+    free?.(); free = null;
     this.cancelCheck(null);
     removeEventListener('beforeunload', stay);
     if (text != null) { p.msg.textContent = text; p.msg.className = 'pop-msg ' + kind; }

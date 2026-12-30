@@ -1,8 +1,8 @@
 # Bluetooth
 
 The UV-5R Mini's Bluetooth (stock uses it for **Wireless CPS**) is the AC695N's own. JieLi's controller is a closed library,
-`btctrler.a`, Apache-2.0, from their public [fw-AC63_BT_SDK](https://github.com/Jieli-Tech/fw-AC63_BT_SDK). `tools/sdk/fm_libs.sh` copies it
-from your clone into `build/sdk/`; it is never in this repository ([THIRD-PARTY.md](THIRD-PARTY.md)). Everything on top (GATT, pairing,
+`btctrler.a`, Apache-2.0, from their public [fw-AC63_BT_SDK](https://github.com/Jieli-Tech/fw-AC63_BT_SDK). It is in `third_party/jieli/`
+and `make` copies it into `build/sdk/` ([THIRD-PARTY.md](THIRD-PARTY.md)). Everything on top (GATT, pairing,
 the apps) is our own.
 
 | Build | Bluetooth |
@@ -60,17 +60,37 @@ instead of failing. All calls are from the main loop; received data and scan rep
 device: iBeacon, Eddystone, Apple, Microsoft, Google, Samsung, Tile, HID, heart rate) and keeps the list of devices
 heard (16, strongest first, aged out after 30 s). Pure C, tested on the PC: `python tests/btle_host.py`.
 
-### Can the Bluetooth radio be an SDR? No.
+### Can the Bluetooth radio be an SDR? For short recordings, yes.
 
-- **No raw IQ.** The radio is run by JieLi's closed baseband and controller (`btctrler.a`). What comes out is
-  packets, plus an RSSI for each packet. No register or library call hands out samples.
-- **Only 2.4 GHz.** The synthesiser code (`bta_pll_*`) tunes the 2.402–2.480 GHz Bluetooth channels, and the antenna
-  is a PCB trace sized for 2.4 GHz. Nothing known tunes it anywhere else.
-- **Only Bluetooth modulations:** GFSK (BLE, BR), π/4-DQPSK and 8DPSK (EDR). The controller has test modes (LE
-  receiver and transmitter tests on one of the 40 channels, a single carrier) and a per-channel RSSI. At most that
-  gives a coarse 2.4 GHz activity meter: not a spectrum analyser, and it decodes nothing but Bluetooth.
-- The FM receiver in the same chip (64–108 MHz, RE-NOTES) hands out demodulated audio, not IQ, so it is not an SDR
-  either.
+JieLi's controller library trims its receiver at every Bluetooth start (`btrx_dctrim` in `btctrler.a`) and records raw ADC samples into RAM
+for it. An app can ask for the same recordings on a frequency of its own. Tried on one NRF radio (2026-12-29): Bluetooth LE
+advertisements recorded this way decode with the right checksum, on all three advertising channels.
+
+| What | Fact |
+| --- | --- |
+| Range | the PLL locks from 2390 to 2515 MHz, in steps of 1 MHz. Nothing known tunes it anywhere else |
+| Samples | 12 million a second, real, of I or of Q (not both at once): 6 MHz above and 6 MHz below the tuning, folded onto each other |
+| Length | tried up to 4096 words, 8192 samples, 0.68 ms at a time. Neither the cable nor Bluetooth is fast enough to stream it |
+| Recorder | address in `0x1CFCB8`, `words << 16 \| signal` in `0x1CFCB4` (signal 0: I, 1: Q), busy while the high half is not 0. It writes from the end of the run to its start: two samples to a word, the later one in the low half. The first word is not written |
+| Switches | `0x1CFC7C` bits 1 and 4, `0x1CFCA0` bit 16, `0x1CFC00` bits 26-27 off |
+| Tuning | `0x1E192C = bank << 22 \| 0x1527FD`, `0x1E1930 = 0xD100 \| (MHz - 2321)`, then bit 7 of `0x1E1924` off and on. With the values of the library's own receiver the low byte of `0x1E1930` does nothing |
+| Lock | bits 1-2 of `0x1E1978` while bit 5 of `0x1E1928` is on: 0 locked, 1 bank too high, 2 bank too low |
+| Antenna | bit 19 of `0x1E1904` is the antenna's amplifier (the library's trim has it off) |
+
+Between two listening windows the analog part sleeps: wait 150 us after its registers are set and 300 us after the tuning (without that,
+half of the tunings did not lock). The controller is not told. An app has to put every register back with the interrupts off, must not do it while a phone is connected,
+and must record only while bit 1 of `0x1C8038` is 0 (between two listening windows). A recording inside a window leaves that bit on for
+ever: the controller hears nothing more, and closing Bluetooth waits for the bit until the watchdog restarts the radio.
+
+Two apps use it (UV-5R-Mini-Apps): 2.4G SCOPE, the band as a picture, and 2.4G FINDER, the strength of one frequency to walk toward. Two
+things about a strength (NRF, 2026-12-29):
+
+- Leave out the loudest few recordings. Bluetooth devices nearby hop through every frequency for a moment: the loudest recording alone
+  jumped between 6 and 31 dB where nothing sends all the time.
+- Do not take 1 MHz alone. Parts of one Wi-Fi signal read 0 to 18 dB in one place, and others were strong in another. The best three of seven
+  frequencies over 12 MHz together held 16 to 18 dB, tuned anywhere from 2418 to 2426 MHz.
+
+The FM receiver in the same chip (64-108 MHz, RE-NOTES) hands out demodulated audio, not samples.
 
 ### Flipper Zero's Bluetooth features on this radio
 

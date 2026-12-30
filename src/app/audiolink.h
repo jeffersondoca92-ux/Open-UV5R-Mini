@@ -2,7 +2,7 @@
  * asks for it ("!audio 1", app/monitor.c). Sean, 2026-12-03: "send audio picked up from wire i added as a stream over bt to my
  * phone ... and when a digital mode is active it sends only the voice frames ... but also send analog audio frames too".
  *
- *   analog   the receive-audio wire (driver/wire.h, 24 kHz), on the main screen while the squelch is open and no mode of an app
+ *   analog   RX AUDIO (internal or PC6, 24 kHz), on the main screen while the squelch is open and no mode of an app
  *            runs: the wire is ours only then, an app or a mode that wants it gets it (AUDIO_Release)
  *   digital  the voice a mode app decodes and plays (FMRX_PcmPut, 8 kHz): only the voice, as only that is played
  *
@@ -23,7 +23,14 @@
 void AUDIO_Start(void);
 void AUDIO_Stop(void);
 bool AUDIO_On(void);
+/* The same 20 ms as AUDIO_Line's, in AUDIO_RAW bytes for Bluetooth, where a line of text costs a third more packets:
+ * '&', a key, then the counter, the predictor (little end first), the step index and the 60 bytes of IMA ADPCM, each
+ * XORed with the key, then a newline. The key is chosen so that no byte between is a carriage return or a newline.
+ * Returns 0 when 20 ms are not there yet. */
+#define AUDIO_RAW 67u
+unsigned AUDIO_Raw(uint8_t *out);
 void AUDIO_Pcm8k(const int16_t *x, uint32_t n);   /* a mode's decoded voice (from FMRX_PcmPut) */
+void AUDIO_Fm(const int16_t *x);          /* 32 frames of the FM radio's sound, from its interrupt (fmrx.c) */
 void AUDIO_Tick(bool may_wire);          /* the main loop: the wire for analog when the main screen has the receiver */
 void AUDIO_Release(void);                /* an app or a mode is about to take the wire */
 bool AUDIO_Line(char *out);              /* the next line (AUDIO_LINE characters and a 0), or false */

@@ -99,6 +99,7 @@ static bool on_bt;
 bool MON_OnBt(void) { return on_bt; }
 void MON_Line(const char *s) { printf("%s\n", s); }
 uint8_t BATTERY_Percent(void) { return (uint8_t)batt; }
+uint8_t BT_Caps(void) { return 0x2E; }
 uint8_t BATTERY_Raw(void) { return 100; }
 const char *VERSION_Build(void) { return "host"; }
 void SYSTEM_WatchdogClear(void) {}

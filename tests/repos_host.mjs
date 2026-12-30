@@ -88,13 +88,22 @@ check(stateOf({ name: 'TWO', ver: 0x100 }, mods, []).state === 'available', 'not
 check(stateOf({ name: 'SNAKE', ver: 1 }, mods, ['SNAKE']).state === 'taken', 'a site app\'s name');
 check(stateOf({ name: 'ONE', ver: 1 }, null, []).state === 'available', 'no radio');
 {
-  const { entry, HW, ourRows } = await import('../web/lib/ours.js');
+  const { entry, HW, ourRows } = await import('../web/lib/ours.js'), { applyManifest } = await import('../web/lib/repos.js');
   const m = app('WIRE', '1.0', '#define APP_MOD "a wire to PC6"\n#define APP_CATEGORY "Listen"\n'), e = entry(m, 'wire/wire.c'), t = entry(m + '#define APP_MOD_TRIED "a radio, 2026-12"\n', 'wire/wire.c');
   check(e.cat === HW && !e.hidden && e.warn === 'Hardware mod: it needs a wire to PC6. Not yet tried with the change on a radio.', 'a hardware mod: its own section, said first on the card: ' + e.warn);
   check(t.cat === HW && !t.hidden && t.warn === 'Hardware mod: it needs a wire to PC6.', 'tried with it: no "not yet tried"');
   const p = entry(app('PLAIN', '1.0', '#define APP_CATEGORY "Hardware mod"\n'), 'p.c');
   check(!p.hidden && p.cat === 'Other', 'the section only by APP_MOD');
   check(ourRows([e], null, null)[0].cat === HW, 'the page gets the section');
+  const c = entry(applyManifest(app('BTS', '1.1'), { name: 'BTS', version: '1.1', classic: true, fmtx: true }), 'bts.c'), v = { versions: [{ sha: 'a', api: 0x100DA, extra: [{ name: 'BTS', sum: c.sum, size: 1 }] }] };
+  const radio = (caps, all = []) => ({ api: 0x100DA, shelf: {}, all, caps }), st = have => ourRows([c], v, have)[0].state;
+  check(c.classic && !p.classic, 'an app that needs classic Bluetooth');
+  check(st(radio(0x2E)) === 'available' && st(radio(0x0E)) === 'classic' && st(radio(undefined)) === 'classic', 'only for a radio that says it has it');
+  const tx = caps => ourRows([c], v, caps ? radio(caps) : null)[0].noFmtx;
+  check(tx(0x2E) && !tx(0x12E) && !tx(0) && st(radio(0x12E)) === 'available', 'FM broadcast transmit: told when it is off, no reason to refuse');
+  const had = [{ name: 'BTS', ext: true, ver: 0x100, id: 40, size: 1 }];
+  check(st(radio(0x0E, had)) === 'installed' && st(radio(0x2E, had)) === 'update', 'no update without it, but it can be deleted');
+  check(st({ ...radio(0x0E), api: 0x100D0 }) === 'old', 'an older system is told so first');
 }
 check(aboutOf('#include <x>\n// no', 'A') === '' && aboutOf('// ' + 'x'.repeat(700), 'A').length === 600, 'no comment, a long one');
 console.log(bad ? bad + ' FAILED' : 'repos_host: all passed');

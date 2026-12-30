@@ -9,11 +9,21 @@ const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';   // the radio notifies
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 export class LineLink {
+  get takesBytes() { return true; }   // the sound as bytes ('&' lines, onBytes)
   constructor() { this.buf = ''; this.waiting = null; this.closed = false; this.onEvent = () => {}; this.onLine = () => {}; this.onReply = () => {}; this.onPic = null; this.onAudio = null; this.busy = Promise.resolve(); this.lent = null; }
   // The bytes as they come off the link. While the CPS has them lent (lend) they go to it instead of becoming lines.
   onBytes(b) {
     if (this.lent) { this.lent.arrive(b); return; }
-    this.gotText(dec.decode(b, { stream: true }));
+    // lines are cut here, on the bytes: the sound's ('&', over Bluetooth) is not text
+    const all = new Uint8Array((this.rest?.length || 0) + b.length);
+    if (this.rest) all.set(this.rest);
+    all.set(b, all.length - b.length);
+    let from = 0;
+    for (let i; (i = all.indexOf(10, from)) >= 0; from = i + 1) {
+      if (all[from] === 38) this.onAudio?.(all.slice(from + 1, i));
+      else this.gotText(dec.decode(all.subarray(from, i + 1), { stream: true }));
+    }
+    this.rest = all.slice(from);
   }
   gotText(t) {
     this.buf += t;
@@ -68,14 +78,14 @@ export class LineLink {
   lend() {
     if (this.closed) throw new Error('the link was closed');
     if (this.lent) throw new Error('the CPS already has the link');
-    this.buf = '';
+    this.buf = ''; this.rest = null;
     this.lent = new RawLink(this);
     return this.lent;
   }
   unlend(raw) {
     if (this.lent !== raw) return;
     this.lent = null;
-    this.buf = '';
+    this.buf = ''; this.rest = null;
   }
 }
 
@@ -198,7 +208,7 @@ export class BleRemote extends LineLink {
       await new Promise(r => setTimeout(r, 700));
       try {
         await within(5000, (async () => this.attach(await this.dev.gatt.connect()))());
-        this.buf = '';
+        this.buf = ''; this.rest = null;
         return;
       } catch { /* */ }
     }

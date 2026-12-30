@@ -18,8 +18,6 @@ permissions:
 
 env:
   LLVM_TAG: pi32v2-23.1.6-2
-  LLVM_SHA256: b9aa6878a3e9863d54f7dea96ec5dd2e4f438b02a1503f7b042fa601bb5e4c22
-  JIELI_SDK_COMMIT: fdc018de81629e21e594d677cf05f87d288be0f0
 
 jobs:
   release:
@@ -29,19 +27,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Cache pi32v2-llvm
+        uses: actions/cache@v4
+        with:
+          path: ~/llvm.tar.xz
+          key: pi32v2-llvm-${{ hashFiles('tools/fetch_toolchain.sh') }}
       - name: pi32v2-llvm
-        run: |
-          curl -sSL -o llvm.tar.xz https://github.com/jvitkauskas/pi32v2-llvm/releases/download/$LLVM_TAG/pi32v2-llvm-${LLVM_TAG#pi32v2-}-linux-x64.tar.xz
-          echo "$LLVM_SHA256  llvm.tar.xz" | sha256sum -c -
-          mkdir -p ~/llvm && tar xJf llvm.tar.xz -C ~/llvm --strip-components=1
+        timeout-minutes: 20
+        run: sh tools/fetch_toolchain.sh ~/llvm ~/llvm.tar.xz
 
       - name: JieLi's libraries (Apache-2.0)
-        run: |
-          git init -q ~/jieli && cd ~/jieli
-          git remote add origin https://github.com/Jieli-Tech/fw-AC63_BT_SDK.git
-          git sparse-checkout set cpu/br23/liba
-          git fetch -q --depth 1 origin $JIELI_SDK_COMMIT && git checkout -q FETCH_HEAD
-          cd $GITHUB_WORKSPACE && sh tools/sdk/fm_libs.sh ~/jieli
+        run: sh tools/sdk/fm_libs.sh
 
       - name: Build the switch sets
         run: |

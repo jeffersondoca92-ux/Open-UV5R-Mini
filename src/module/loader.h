@@ -43,6 +43,8 @@ void             MODULES_ModeNames(uint8_t id, char out[20]);
 bool             MODULES_Home(uint8_t id);      /* it can be the home app (#define APP_HOME 1): ModHead_t zero bit 7 */
 unsigned         MODULES_Shortcuts(uint8_t id, char out[20]);
 /* What can be run: def itself, or the app copied into the run slot, which takes up to a second. 0: it can't, *why says so */
+/* A place in the cache for an app to run without installing it, size bytes: its address, 0 for none. What was there is out. */
+uint32_t         MODULES_OncePlace(uint32_t size);
 const AppDef_t  *MODULES_Ready(const AppDef_t *def, const char **why);
 void             MODULES_Evict(void);           /* the run slot is about to be written */
 void             MODULES_Reshelve(void);        /* the shelf changed: the list again */

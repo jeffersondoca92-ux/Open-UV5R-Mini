@@ -262,6 +262,26 @@ const char *REMSET_Boot(const char *s)
 #endif
 }
 
+/* !theme get   @theme and the ten colors (THEME_* order) as four hex digits each: the web page takes its accent */
+const char *REMSET_Theme(const char *s)
+{
+	char b[64], *o;
+
+	if (!word(&s, "get"))
+		return "theme get";
+	o = put(b, "@theme");
+	for (unsigned i = 0; i < THEME_COUNT; i++) {
+		unsigned c = THEME_Get(i);
+
+		*o++ = ' ';
+		for (int shift = 12; shift >= 0; shift -= 4)
+			*o++ = "0123456789ABCDEF"[(c >> shift) & 15u];
+	}
+	*o = 0;
+	MON_Line(b);
+	return 0;
+}
+
 /* ------------------------------------------------------------------ the fonts
  * !font w SLOT OFF BASE64   up to 96 bytes at byte OFF (0..2047) of slot SLOT (1 or 2)
  * !font r SLOT OFF LINES    96 bytes a line: @d OFF base64

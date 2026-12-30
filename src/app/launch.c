@@ -39,6 +39,14 @@ bool LAUNCH_To(const char *name, const void *msg, uint8_t len)
 	return false;
 }
 
+void LAUNCH_Open(uint8_t id)
+{
+	s.to = id;
+	s.from = 0xFF;
+	s.len = 0;
+	s.state = ASKED;
+}
+
 void LAUNCH_Shortcut(uint8_t id, uint8_t n)
 {
 	s.to = id;

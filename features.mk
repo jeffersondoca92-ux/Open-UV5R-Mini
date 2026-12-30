@@ -69,7 +69,7 @@ ENABLE_APP_WEATHER  ?= 1
 # HEARD: the last receptions, with how long and how long ago (src/app/heard.c).
 ENABLE_APP_HEARD    ?= 1
 # FM broadcast radio, 64-108 MHz through the speaker (src/app/fmradio.c, src/platform/jl_sdk/fmrx.c). Needs JieLi's
-# FM and DAC libraries from their public SDK in build/sdk/ (sh tools/sdk/fm_libs.sh <sdk clone>); without them it is
+# FM and DAC libraries in build/sdk/ (make copies them there from third_party/jieli/); without them it is
 # left out with a warning. The image then holds JieLi's closed (Apache-2.0) library code: docs/THIRD-PARTY.md.
 ENABLE_APP_FM       ?= 1
 ifeq ($(ENABLE_APP_FM),1)
@@ -88,7 +88,7 @@ endif
 
 # The BLE backend: Bluetooth Low Energy scanning and advertising on JieLi's own controller library, run from our
 # main loop (src/platform/jl_sdk/bt_le.c, bt_glue.c), only while a Bluetooth app uses it. Needs build/sdk/btctrler.a
-# (sh tools/sdk/fm_libs.sh <sdk clone>) and the FM radio's glue (ENABLE_APP_FM); without them the build has no
+# (from third_party/jieli/) and the FM radio's glue (ENABLE_APP_FM); without them the build has no
 # Bluetooth (src/bt/bt_none.c) and the Bluetooth apps say so. Closed (Apache-2.0) library code: docs/THIRD-PARTY.md.
 ENABLE_BT_LE        ?= 1
 # Only paired phones and PCs may use the Bluetooth serial link (BT SERIAL, BT CHIRP, installing apps over Bluetooth):
@@ -140,7 +140,7 @@ ENABLE_CHANNEL_NAMES16 ?= 0
 # issue 62). The update mode is not changed: it keeps reading PA4.
 ENABLE_SWAP_PTT     ?= 0
 
-# The language of the radio's own screens (src/lang/): 0 English, 1 Spanish, 2 German, 3 Polish, 4 Czech, 5 Russian, 6 Italian, 7 French. Apps are not translated by it. Not called
+# The language of the radio's own screens (src/lang/): 0 English, 1 Spanish, 2 German, 3 Polish, 4 Czech, 5 Russian, 6 Italian, 7 French, 8 Turkish. Apps are not translated by it. Not called
 # LANGUAGE, which many Linux systems set in the environment.
 UI_LANGUAGE         ?= 0
 # The bits UI_LANGUAGE takes in the build-settings code (web/lib/cfg.js reads this from the version it rebuilds).

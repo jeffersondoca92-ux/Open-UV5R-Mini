@@ -1,5 +1,6 @@
 // Updates a running radio: single apps or the system (docs/PATCH-UPDATE.md). The same steps as tools/radio_update.py.
 // link: lib/remote.js's SerialRemote or BleRemote (cmd, exclusive, send, onReply).
+import { relocated } from './userapp.js';
 import { crc32, layoutOf, systemOf, headOf, modulesOf, sectorSum, makePatch, roomOf } from './patch.js';
 
 const CHUNK = 96;                        // bytes of data a line
@@ -129,7 +130,12 @@ async function again(fn, log) {
 }
 
 async function putModule(link, m, progress) {
-  await cmd(link, m.ext ? `xmod ${hex(m.size)} ${hex(m.crc)}` : `mod ${hex(m.at)} ${hex(m.size)} ${hex(m.crc)}`);
+  try {                                  // the radio may move other apps first, to make room in one piece: seconds
+    await cmd(link, m.ext ? `xmod ${hex(m.size)} ${hex(m.crc)}` : `mod ${hex(m.at)} ${hex(m.size)} ${hex(m.crc)}`, m.ext ? 20000 : 5000);
+  } catch (e) {
+    if (m.ext && /no room/.test(e.message)) throw new Refused(`no room for ${m.name} in one piece: delete an app, or update the system, which can make room`);
+    throw e;
+  }
   await sendData(link, m.data, progress);
   await cmd(link, 'end', 15000);
 }
@@ -205,6 +211,21 @@ async function put(link, have, c, { system, mods, removes = [], old = null, log 
       log(`${m.name} goes in after the restart`);   // a radio from before it could take the two together
     }
   }
+  await cmd(link, 'done');
+}
+
+// After MENU on the radio's question with the label 'RUN: ' + name: the app comes and opens, no restart. The radio says
+// where in the main flash it goes, and it is sent made for there: nothing is copied. It is in the menu until other apps need that
+// place or the power goes, takes no room on the shelf and keeps no settings. canRun: the radio's system can (@sys caps).
+export const canRun = have => !!(have?.caps & 0x200) && !!have.shelf;
+export async function runOnce(link, m, { log = () => {}, progress = () => {} } = {}) {
+  await again(async () => {
+    const at = (await cmd(link, 'once ' + hex(m.size), 20000)).map(l => /^up at ([0-9A-F]{8})$/.exec(l)).find(Boolean);
+    if (!at) throw new Refused('the radio did not say where the app goes');
+    const data = relocated(m.data, m.at, parseInt(at[1], 16));   // straight to where it runs
+    await sendData(link, data, progress);
+    await cmd(link, 'end ' + hex(crc32(data)), 15000);
+  }, log);
   await cmd(link, 'done');
 }
 

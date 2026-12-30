@@ -15,6 +15,8 @@ Check which kind your radio is first (README, "Which radio").
 | a host gcc (optional) | `make check` and the PC tests | MSYS2: `pacman -S mingw-w64-x86_64-gcc` |
 | Node.js (optional) | the page-builder marker check in `make check`; `python web/tools/mksite.py` must have made `build/site` | nodejs.org |
 
+Copies of the compiler and of everything else a build needs, in case a project goes away: [DEPENDENCIES.md](DEPENDENCIES.md).
+
 ## 2. Get the stock files (once)
 
 Two files go in `firmware/` (git never stores them):
@@ -119,7 +121,7 @@ the Apps page.
 | `ENABLE_TX_UNLOCK` | 1 | the UNLOCKED TX LOCK mode; 0 = the image can't transmit outside the other modes' bands |
 | `ENABLE_BT_CLASSIC` | 0 | classic Bluetooth base for headphones, speakers and serial-port apps, about 25 KB of system room; needs `ENABLE_BT_LE` ([BLUETOOTH-CLASSIC](BLUETOOTH-CLASSIC.md)) |
 | `ENABLE_CHANNEL_NAMES16` | 0 | optional 16-character channel names with single-line 9x12 scrolling ([CHANNEL-NAMES](CHANNEL-NAMES.md)) |
-| `UI_LANGUAGE` | 0 | language of the radio's own screens: 0 English, 1 Spanish, 2 German, 3 Polish, 4 Czech, 5 Russian, 6 Italian, 7 French ([LANGUAGES](LANGUAGES.md)) |
+| `UI_LANGUAGE` | 0 | language of the radio's own screens: 0 English, 1 Spanish, 2 German, 3 Polish, 4 Czech, 5 Russian, 6 Italian, 7 French, 8 Turkish ([LANGUAGES](LANGUAGES.md)) |
 | `ENABLE_KEYTEST` | 0 (1 until 1.0.4; out for room) | the key test (menu item KEY TEST; VM, A/B or flashlight key held at power-on) |
 | `ENABLE_APP_SPECTRUM` | 1 | MENU → APPS → SPECTRUM (`src/app/spectrum.c`) |
 | `ENABLE_APP_METER` | 1 | MENU → APPS → SIGNAL METER, for fox hunting (`src/app/meter.c`) |
@@ -131,7 +133,7 @@ the Apps page.
 | `ENABLE_APP_TIMER` | 1 | TIMER: stopwatch and countdown (`src/app/timer.c`) |
 | `ENABLE_APP_HAMREF` | 1 | HAM REF: phonetic alphabet, Q codes, RST, Morse (`src/app/hamref.c`) |
 | `ENABLE_APP_SNAKE` | 1 | MENU → APPS → SNAKE (`src/app/snake.c`). With every app off the APPS section goes from the menu |
-| `ENABLE_APP_FM` | 1 | MENU → APPS → FM RADIO (`src/app/fmradio.c`); the receiver starts by itself. Plays through the speaker on Sean's radio (2026-11-26; ROADMAP 3.9). Needs JieLi's FM and DAC libraries from their public SDK: clone [fw-AC63_BT_SDK](https://github.com/Jieli-Tech/fw-AC63_BT_SDK), then `sh tools/sdk/fm_libs.sh <clone>` from the repo root (copies `cpu.a`, `media.a` and the Bluetooth controller `btctrler.a` into `build/sdk/`). Without them the build leaves FM out with a warning. With them the image contains JieLi's closed library code (Apache-2.0; docs/THIRD-PARTY.md) |
+| `ENABLE_APP_FM` | 1 | MENU → APPS → FM RADIO (`src/app/fmradio.c`); the receiver starts by itself. Plays through the speaker on Sean's radio (2026-11-26; ROADMAP 3.9). Uses JieLi's FM and DAC libraries from their public SDK: they are in `third_party/jieli/`, and `make` copies them into `build/sdk/`. The image contains JieLi's closed library code (Apache-2.0; docs/THIRD-PARTY.md) |
 | `ENABLE_APP_APRS` | 1 | MENU → APPS → APRS: position beacon out, packets in through the BK4819's FSK modem (`src/app/aprs.c`, ROADMAP 3.14) |
 | `ENABLE_APP_SUBGHZ` | 1 | MENU → APPS → SUB-GHZ: 315/433 MHz remote controls, receive only (`src/app/subghz.c`, ROADMAP 3.15) |
 | `ENABLE_APP_FMTX` | 0 | FM RADIO's 0 key: broadcast transmit, 87.5-108 MHz, carrier / tone / Morse ID (`src/platform/jl_sdk/fmtx.c`, ROADMAP 3.11). Its output pin is PB11 (the power switch sense) with no antenna. Runs on a radio, dummy load (2026-11-29) |
@@ -143,7 +145,7 @@ the Apps page.
 | `ENABLE_FAST_SCAN` | 1 | scanning looks only at the level (about 4 ms a frequency or channel) until something reaches the squelch's level (ROADMAP 3.8) |
 | `ENABLE_RX_PRIORITY` | 1 | a call while an app is open plays, and the app's top bar turns green with its side, name or frequency and strength until 5 s after it; never during cable programming or transmitting (ROADMAP 3.17) |
 | `ENABLE_REMOTE` | 1 | remote control: screen text, state, keys and settings over the cable and over Bluetooth (BLUETOOTH in the menu), for `web/remote.html`, `tools/radiomon.py` and `tools/radio_mcp.py`. Reads, key presses, settings and the power-on picture; memory and register writes need `ENABLE_DEBUGGING` |
-| `ENABLE_BT_LE` | 1 | the BLE backend: Bluetooth Low Energy on JieLi's controller library, run from our main loop (`src/platform/jl_sdk/bt_le.c`, [BLUETOOTH.md](BLUETOOTH.md)). Needs `build/sdk/btctrler.a` (`sh tools/sdk/fm_libs.sh <clone>` copies it with the FM libraries) and `ENABLE_APP_FM`; without them the build has no Bluetooth (`src/bt/bt_none.c`) and the Bluetooth apps say so. About 40 KB of code |
+| `ENABLE_BT_LE` | 1 | the BLE backend: Bluetooth Low Energy on JieLi's controller library, run from our main loop (`src/platform/jl_sdk/bt_le.c`, [BLUETOOTH.md](BLUETOOTH.md)). Needs `build/sdk/btctrler.a` (copied there with the FM libraries) and `ENABLE_APP_FM`; without them the build has no Bluetooth (`src/bt/bt_none.c`) and the Bluetooth apps say so. About 40 KB of code |
 | `ENABLE_BT_PAIRED_ONLY` | 1 | 1 = only paired phones and PCs may use the Bluetooth serial link (BT SERIAL, BT CHIRP, installing apps over Bluetooth); pairing is in pairing mode (5 in those apps), [BLUETOOTH.md](BLUETOOTH.md#pairing-mode). 0 = pairing offered, not needed |
 | `ENABLE_APP_BTSCAN` | 1 | MENU → BLUETOOTH → BLE SCAN: BLE devices nearby (`src/app/btscan.c`) |
 | `ENABLE_APP_BTBEACON` | 1 | MENU → BLUETOOTH → BT BEACON: the radio's own beacon, name, iBeacon or Eddystone URL (`src/app/btbeacon.c`) |
@@ -164,7 +166,7 @@ make ufw TOOLCHAIN=E:/toolchains/pi32v2-llvm/bin ENABLE_CHIRP=0
 
 ### Screen language
 
-`make UI_LANGUAGE=1` builds Spanish screens, `UI_LANGUAGE=2` German ones, `UI_LANGUAGE=3` Polish ones, `UI_LANGUAGE=4` Czech ones, `UI_LANGUAGE=5` Russian ones, `UI_LANGUAGE=6` Italian ones, `UI_LANGUAGE=7` French ones. See [LANGUAGES](LANGUAGES.md).
+`make UI_LANGUAGE=1` builds Spanish screens, `UI_LANGUAGE=2` German ones, `UI_LANGUAGE=3` Polish ones, `UI_LANGUAGE=4` Czech ones, `UI_LANGUAGE=5` Russian ones, `UI_LANGUAGE=6` Italian ones, `UI_LANGUAGE=7` French ones, `UI_LANGUAGE=8` Turkish ones. See [LANGUAGES](LANGUAGES.md).
 
 ## 6. Put it on the radio
 

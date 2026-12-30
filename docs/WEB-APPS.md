@@ -73,6 +73,9 @@ is left out, and the rest of the site is made as usual.
 | Call | What it does |
 | --- | --- |
 | `radio.send(text)` | sends one line to the app and resolves with the app's answer lines, without their `@` |
+| `radio.awake(on)` | `true` keeps the phone's screen on while the page is up, `false` lets it go off again. The browser may refuse, in battery saver for example |
+| `radio.save(text)` | keeps one text of up to 400,000 characters in this browser, for this app only. Each call replaces the last |
+| `radio.load()` | resolves with that text, or `''` |
 | `radio.onMessage(fn)` | calls `fn(text)` for each `MON_Event("msg", text)` from the app. A second call replaces the first |
 
 `send` rejects with an `Error` when:
@@ -111,7 +114,8 @@ small amounts and do not poll faster than a few times a second.
 ## What a page cannot do
 
 The page runs in a locked frame. It has no network, no access to the rest of the site, the cable or Bluetooth, and no
-storage in the browser (`localStorage` is not available). Its only way out is a line to its own app. It cannot send other
+storage of its own in the browser (`localStorage` is not available; `radio.save` keeps one text). Its only way out is a line to its
+own app. It cannot send other
 radio commands, so it cannot change settings or write flash.
 
 A frame can still navigate itself to another address, so read a page's code before merging it.

@@ -32,6 +32,7 @@
 const char *REMSET_Command(const char *args);
 const char *REMSET_Boot(const char *args);
 const char *REMSET_Font(const char *args);
+const char *REMSET_Theme(const char *args);
 bool        REMSET_Busy(void);           /* a picture is coming in: read the link faster */
 
 /* ---- what the radio has (app.c) */

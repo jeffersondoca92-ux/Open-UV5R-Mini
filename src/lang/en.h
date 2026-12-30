@@ -260,6 +260,12 @@
 #ifndef TR_LOCK_PTT
 #define TR_LOCK_PTT "LOCK PTT" /* max 17 */
 #endif
+#ifndef TR_PTT_LATCH
+#define TR_PTT_LATCH "PTT LATCH" /* max 17 */
+#endif
+#ifndef TR_LATCHED
+#define TR_LATCHED "TX ON: PTT ENDS IT" /* max 21 */
+#endif
 #ifndef TR_LAMP_PRESS
 #define TR_LAMP_PRESS "LAMP PRESS" /* max 17 */
 #endif
@@ -271,6 +277,45 @@
 #endif
 #ifndef TR_MENU_HOLD
 #define TR_MENU_HOLD "MENU HOLD" /* max 17 */
+#endif
+#ifndef TR_RX_AUDIO
+#define TR_RX_AUDIO "RX AUDIO" /* max 17 */
+#endif
+#ifndef TR_RX_WIRE
+#define TR_RX_WIRE "WIRE" /* max 9 */
+#endif
+#ifndef TR_RX_INTERNAL
+#define TR_RX_INTERNAL "INTERNAL" /* max 9 */
+#endif
+#ifndef TR_STARTING
+#define TR_STARTING "STARTING" /* max 8 */
+#endif
+#ifndef TR_WIRE_CHECKING
+#define TR_WIRE_CHECKING "CHECKING WIRE MOD" /* max 21 */
+#endif
+#ifndef TR_WIRE_DETECTED
+#define TR_WIRE_DETECTED "WIRE MOD DETECTED" /* max 21 */
+#endif
+#ifndef TR_WIRE_NOT_DETECTED
+#define TR_WIRE_NOT_DETECTED "NO WIRE MOD DETECTED" /* max 21 */
+#endif
+#ifndef TR_WIRE_NOT_CHECKED
+#define TR_WIRE_NOT_CHECKED "WIRE MOD NOT CHECKED" /* max 21 */
+#endif
+#ifndef TR_RX_USING_INTERNAL
+#define TR_RX_USING_INTERNAL "USING INTERNAL INPUT" /* max 21 */
+#endif
+#ifndef TR_RX_USING_WIRE
+#define TR_RX_USING_WIRE "USING THE WIRE" /* max 21 */
+#endif
+#ifndef TR_RX_INFO_ONLY
+#define TR_RX_INFO_ONLY "CALL INFO ONLY:" /* max 21 */
+#endif
+#ifndef TR_RX_NO_VOICE
+#define TR_RX_NO_VOICE "NO VOICE ON SPEAKER" /* max 21 */
+#endif
+#ifndef TR_RX_WIRE_FORCED
+#define TR_RX_WIRE_FORCED "RX AUDIO SET TO WIRE" /* max 21 */
 #endif
 #ifndef TR_AM_FIX
 #define TR_AM_FIX "AM FIX" /* max 17 */
@@ -458,6 +503,9 @@
 #ifndef TR_SKIPPED_1_UNDOES
 #define TR_SKIPPED_1_UNDOES "SKIPPED (1 UNDOES)" /* max 21 */
 #endif
+#ifndef TR_AIR_CH
+#define TR_AIR_CH "CHANNEL " /* max 14 */
+#endif
 #ifndef TR_KEYS_LOCKED
 #define TR_KEYS_LOCKED "KEYS LOCKED" /* max 21 */
 #endif
@@ -548,8 +596,14 @@
 #ifndef TR_PAIR_YOUR_PHONE_NOW
 #define TR_PAIR_YOUR_PHONE_NOW "PAIR YOUR PHONE NOW" /* max 21 */
 #endif
+#ifndef TR_PHONE_IS_CONNECTED
+#define TR_PHONE_IS_CONNECTED "PHONE IS CONNECTED" /* max 21 */
+#endif
 #ifndef TR_CODE
 #define TR_CODE "CODE " /* max 8 */
+#endif
+#ifndef TR_TO_PAIR_BT_OFF_ON
+#define TR_TO_PAIR_BT_OFF_ON "TO PAIR: BT OFF, ON" /* max 21 */
 #endif
 #ifndef TR_PHONE_PAIRED
 #define TR_PHONE_PAIRED "PHONE PAIRED" /* max 21 */
@@ -595,6 +649,9 @@
 #endif
 #ifndef TR_4_FCOPY
 #define TR_4_FCOPY "4  FCOPY\n" /* max 21 */
+#endif
+#ifndef TR_4_SIG_METER
+#define TR_4_SIG_METER "4  SIG METER\n" /* max 21 */
 #endif
 #ifndef TR_5_SPECTRUM
 #define TR_5_SPECTRUM "5  SPECTRUM\n" /* max 21 */
@@ -821,8 +878,29 @@
 #ifndef TR_SEARCHING
 #define TR_SEARCHING "SEARCHING..." /* max 21 */
 #endif
-#ifndef TR_SEEK_A_B_RDS_F_UP
-#define TR_SEEK_A_B_RDS_F_UP "=SEEK A/B RDS * F+UP" /* max 21 */
+#ifndef TR_FM_HINT
+#define TR_FM_HINT "MENU PRESETS  = SEEK" /* max 21 */
+#endif
+#ifndef TR_PRESETS
+#define TR_PRESETS "PRESETS" /* max 11 */
+#endif
+#ifndef TR_PRESET_KEYS
+#define TR_PRESET_KEYS "MENU PLAY =SAVE 0 DEL" /* max 21 */
+#endif
+#ifndef TR_PRESET_EMPTY
+#define TR_PRESET_EMPTY "MENU OR = SAVES HERE" /* max 21 */
+#endif
+#ifndef TR_PRESET_SAVED
+#define TR_PRESET_SAVED "SAVED AS " /* max 12 */
+#endif
+#ifndef TR_PRESET_NONE
+#define TR_PRESET_NONE "NO PRESETS YET" /* max 21 */
+#endif
+#ifndef TR_PRESET_CLEAR
+#define TR_PRESET_CLEAR "0 AGAIN: DELETE" /* max 21 */
+#endif
+#ifndef TR_FM_HELP_PRESETS
+#define TR_FM_HELP_PRESETS "MENU    PRESETS\nV/M     NEXT PRESET\n" /* max 21 */
 #endif
 #ifndef TR_TUNE
 #define TR_TUNE "TUNE " /* max 8 */
@@ -1250,6 +1328,12 @@
 #ifndef TR_MENU_INSTALL
 #define TR_MENU_INSTALL "MENU INSTALL" /* max 21 */
 #endif
+#ifndef TR_RUN_NO_INSTALL
+#define TR_RUN_NO_INSTALL "RUN, NOT INSTALLED?" /* max 21 */
+#endif
+#ifndef TR_MENU_RUN
+#define TR_MENU_RUN "MENU RUN" /* max 14 */
+#endif
 #ifndef TR_EXIT_LATER
 #define TR_EXIT_LATER "EXIT LATER" /* max 21 */
 #endif
@@ -1423,4 +1507,7 @@
 #endif
 #ifndef TR_PRESS_MENU_2
 #define TR_PRESS_MENU_2 "press MENU" /* max 21 */
+#endif
+#ifndef TR_RDS_PAUSED
+#define TR_RDS_PAUSED "RDS PAUSED" /* max 21 */
 #endif

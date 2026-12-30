@@ -1,6 +1,7 @@
 /* AUDIO LINK's encoder on the PC: gcc -std=c11 -Isrc -o build/audiolink_host tests/audiolink_host.c src/app/audiolink.c -lm
  * Feeds a sweep through AUDIO_Pcm8k and prints, per line, the samples it kept ("s ...") and the line ("%..."), for
- * tests/audiolink_host.py, which decodes the lines with web/lib/audio.js and compares. */
+ * tests/audiolink_host.py, which decodes the lines with web/lib/audio.js and compares. With an argument, the frames are
+ * the byte ones (AUDIO_Raw), printed as "&" and hex. */
 #include <math.h>
 #include <stdio.h>
 #ifndef M_PI
@@ -10,13 +11,15 @@
 #include "driver/wire.h"
 #include "radio/radio.h"
 
-bool WIRE_Start(WireTap_t f) { (void)f; return false; }
+bool WIRE_StartRx(WireTap_t f) { (void)f; return false; }
 void WIRE_Stop(void) {}
 bool WIRE_On(void) { return false; }
+void RXIN_Need(void) {}
 RadioState_t RADIO_State(void) { return RADIO_RX_OPEN; }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	(void)argv;
 	char line[AUDIO_LINE + 1];
 	int16_t x[40];
 	unsigned t = 0, kept = 0;
@@ -32,8 +35,17 @@ int main(void)
 			}
 		}
 		AUDIO_Pcm8k(x, 40);
-		while (AUDIO_Line(line))
-			printf("%s\n", line);
+		if (argc > 1) {
+			uint8_t f[AUDIO_RAW];
+			while (AUDIO_Raw(f)) {
+				printf("&");
+				for (unsigned i = 1; i < AUDIO_RAW; i++)
+					printf("%02x", f[i]);
+				printf("\n");
+			}
+		} else
+			while (AUDIO_Line(line))
+				printf("%s\n", line);
 	}
 	fprintf(stderr, "kept %u\n", kept);
 	return 0;

@@ -21,7 +21,7 @@ english = {k: int(n) for k, _, n in words('en.h')}
 fails = 0
 for name in sorted(f for f in os.listdir(LANG) if f not in ('en.h', 'lang.h', 'ru.h')):
     for key, text, _ in words(name):
-        drawn = all(' ' <= c <= '_' or 'a' <= c <= 'z' or '\xc0' <= c <= '\xff' or '\u0410' <= c <= '\u042f' or c in 'ĄĆĘŁŃŚŹŻąćęłńśźżČĎĚŇŘŠŤŮŽčďěňřšťůž' for c in text.replace('\\n', ''))
+        drawn = all(' ' <= c <= '_' or 'a' <= c <= 'z' or '\xc0' <= c <= '\xff' or '\u0410' <= c <= '\u042f' or c in 'ĄĆĘŁŃŚŹŻąćęłńśźżČĎĚŇŘŠŤŮŽčďěňřšťůžĞİŞ' for c in text.replace('\\n', ''))
         why = ('en.h has no such word' if key not in english else 'too long' if max(map(len, text.split('\\n'))) > english[key]
                else 'too many bytes for a line buffer' if max(stored(x) for x in text.split('\\n')) > 21
                else 'the fonts cannot draw it' if not drawn else None)
@@ -41,5 +41,17 @@ for name in sorted(f for f in os.listdir(LANG) if f not in ('lang.h', 'ru.h')):
         if not ok:
             fails += 1
             print('FAIL %s %s' % (name, why))
+# a fallback inside another word's #ifndef is skipped by every translation that has that word (issue 344)
+depth = 0
+for line in open(os.path.join(LANG, 'en.h'), encoding='utf-8'):
+    depth += line.startswith('#if') - line.startswith('#endif')
+    if line.startswith('#if') and depth > 1:
+        fails += 1
+        print('FAIL en.h nested: %s' % line.strip())
+for name in sorted(f for f in os.listdir(LANG) if f.endswith('.h') and f not in ('en.h', 'lang.h')):
+    keys = [l.split()[1] for l in open(os.path.join(LANG, name), encoding='utf-8') if l.startswith('#define TR_')]
+    for key in sorted({k for k in keys if keys.count(k) > 1}):
+        fails += 1
+        print('FAIL %s %s is defined twice' % (name, key))
 print('lang_host: %s' % ('%d FAILED' % fails if fails else 'all passed'))
 sys.exit(fails != 0)

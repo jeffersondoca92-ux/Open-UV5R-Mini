@@ -3,6 +3,7 @@
 import { makePlan, BUILTINS } from './plan.js';
 import { layoutOf, UNIT, crc32, moduleAt } from './patch.js';
 import { modulesOfVersion } from './appinfo.js';
+import { keptId } from './modes.js';
 import { splitFiles, mainOf, isCode, isCpp, cxxArgs } from './appfiles.js';
 
 export const HEADER = 'src/app/userapp.h';
@@ -39,7 +40,7 @@ export const nameOf = code => /\bUSER_APP(?:_RX|_FULL)?\s*\(\s*"([^"\n]{0,24})"/
 const verNum = v => (v || '0').split('.').reduce((n, x) => n * 256 + (+x || 0), 0);
 export const systemOk = (files, code) => {
   const want = /^[ \t]*#[ \t]*define[ \t]+APP_SYSTEM[ \t]+"([\d.]+)"/m.exec(code)?.[1];
-  const have = /FW_VERSION\s+"([\d.]+)"/.exec(files['src/app/version.h'] || '')?.[1];
+  const have = /FW_VERSION\s+"(\d+(?:\.\d+)*)/.exec(files['src/app/version.h'] || '')?.[1];
   return !want || (!!have && verNum(have) >= verNum(want));
 };
 export function hasNeeds(files, code) {
@@ -52,7 +53,7 @@ export function hasNeeds(files, code) {
 export const warnOf = code => /^[ \t]*#[ \t]*define[ \t]+APP_WARN[ \t]+"([^"\n]{1,120})"/m.exec(code)?.[1] || '';
 
 // #define APP_ID 9: ours that were in a build once; 0: none
-const idOf = code => { const id = +(/^[ \t]*#[ \t]*define[ \t]+APP_ID[ \t]+(\d+)/m.exec(code)?.[1] || 0); return MOVED.includes(id) ? id : 0; };
+export const idOf = code => { const id = +(/^[ \t]*#[ \t]*define[ \t]+APP_ID[ \t]+(\d+)/m.exec(code)?.[1] || 0); return MOVED.includes(id) ? id : 0; };
 const quiet = code => /^[ \t]*#[ \t]*define[ \t]+APP_QUIET[ \t]+1/m.test(code);
 // #define APP_BT 1: a Bluetooth app (under BLUETOOTH in the menu, and the system lends it the link; system 1.0.18)
 const btOf = code => /^[ \t]*#[ \t]*define[ \t]+APP_BT[ \t]+1/m.test(code);
@@ -154,15 +155,20 @@ export function makeRoom(mods, units, layout = 4) {
   return best?.names || null;
 }
 
-// The id of an app for the shelf: the one it has in the radio, its own from when it was in a build, or the first free one.
+// The id of an app for the shelf: the one it has in the radio, its own from when it was in a build, for one with modes the
+// one channels may already name (last: the one it had here before it was deleted, or modes.js keptId), or the first free one.
 // all: every app of the radio. -> {id, gone}: gone: copies of it in the main flash, which this one is instead of
-export function shelfId(all, name, code = '') {
+export function shelfId(all, name, code = '', last = 0) {
   const is = all.filter(m => m.name === name), gone = is.filter(m => !m.ext), ok = id => MOVED.includes(id) || (id >= ID_MIN && id <= ID_MAX) || (id >= ID_MORE[0] && id <= ID_MORE[1]);
   const old = is.find(m => m.ext && ok(m.id)) || is.find(m => ok(m.id));
   if (old) return { id: old.id, gone };
   const free = id => !all.some(m => m.id === id && m.name !== name);
   const own = idOf(code);
   if (own && free(own)) return { id: own, gone };
+  if (modeOf(code)) {
+    const id = last && ok(last) && free(last) ? last : keptId(name, free);
+    if (id) return { id, gone };
+  }
   for (const [a, b] of [[ID_MIN, ID_MAX], ID_MORE]) for (let id = a; id <= b; id++) if (free(id)) return { id, gone };
   throw new Error('the radio has no number left for another app');
 }
@@ -172,7 +178,7 @@ export const sectorsOf = size => Math.ceil((size + 256) / 4096);
 
 // A built one for this radio: its id in it (the one place that has it is its header), and is there room
 export function forShelf(bin, have, name, code) {
-  const { id, gone } = shelfId(have.all, name, code), data = bin.slice();
+  const { id, gone } = shelfId(have.all, name, code, have.last?.[name]), data = bin.slice();
   data[32] = id;
   // the big run slot's (src/module/shelf.h): by its size, or where it was linked (MOD_F_BIG, 1.0.18)
   const at = data[8] | data[9] << 8 | data[10] << 16 | data[11] * 0x1000000;
@@ -273,6 +279,23 @@ let s_tooBig = false;   // the last link failed for the size alone
 // address, from the linker's relocations (--emit-relocs). Only those that change when it moves: an address of its own in a word
 // or a load (they move with it), a call out of it (it stays). The list's words: offset | type << 24; their number in the
 // header's relocs (offset 42), and size (12) takes them in. elf: the app's, linked at base.
+// relocated: such an image made for another address, as the radio does it itself when it opens an installed one.
+const R_ABS32 = 8, R_MOV32 = 5, R_CALL = 2, R_XCALL = 4;   // SHELF_R_* in src/module/shelf.h
+export function relocated(bin, base, to) {
+  const out = bin.slice(), n = bin[42] | bin[43] << 8, d = to - base, v = new DataView(bin.buffer, bin.byteOffset, bin.length);
+  if (!d) return out;
+  if (!n) throw new Error('made for one place only: build it again');
+  const h = o => o + 2 <= bin.length ? v.getUint16(o, true) : 0, put = (o, x) => { out[o] = x; out[o + 1] = x >>> 8; };
+  for (let i = bin.length - 4 * n; i < bin.length; i += 4) {
+    const w = v.getUint32(i, true), o = w & 0xFFFFFF, k = w >>> 24;
+    if (k === R_ABS32) { const x = (h(o) | h(o + 2) << 16) + d; put(o, x); put(o + 2, x >>> 16); }
+    else if (k === R_MOV32) { const x = (h(o + 2) | h(o + 4) << 16) + d; put(o + 2, x); put(o + 4, x >>> 16); }
+    else if (k === R_CALL) { const x = ((h(o) & 0x3F) << 16 | h(o + 2)) - d / 2; put(o, h(o) & ~0x3F | x >>> 16 & 0x3F); put(o + 2, x); }
+    else if (k === R_XCALL) { const x = (h(o + 2) >>> 1 | h(o + 4) << 15) - d / 2; put(o + 2, h(o + 2) & 1 | (x & 0x7FFF) << 1); put(o + 4, x >>> 15); }
+    else throw new Error('an address of a kind this page does not know');
+  }
+  return out;
+}
 export function withRelocs(bin, elf, base) {
   const dv = new DataView(elf.buffer, elf.byteOffset, elf.byteLength), u16 = o => dv.getUint16(o, true), u32 = o => dv.getUint32(o, true);
   const size = bin[12] | bin[13] << 8 | bin[14] << 16 | bin[15] << 24, b = bin.slice(0, size);

@@ -5,8 +5,7 @@
 #
 # Output: build/fw/firmware.elf and build/fw/firmware.bin (raw image for the app.bin slot at 0x01E00100).
 #
-# With JieLi's libraries in build/sdk/ (tools/sdk/fm_libs.sh) it has the FM radio and Bluetooth, without them neither;
-# see docs/BLUETOOTH.md.
+# JieLi's libraries (FM radio, Bluetooth) are in third_party/jieli/ and copied to build/sdk/ below; docs/BLUETOOTH.md.
 
 TOOLCHAIN ?=
 CC      := $(if $(TOOLCHAIN),$(TOOLCHAIN)/,)clang
@@ -17,6 +16,8 @@ SIZE    := $(if $(TOOLCHAIN),$(TOOLCHAIN)/,)llvm-size
 BUILD := build/fw
 TARGET := $(BUILD)/firmware
 
+# JieLi's libraries, before features.mk: it leaves FM and Bluetooth out when they are not in build/sdk/
+SDK_COPIED := $(shell test -f build/sdk/btctrler.a || sh tools/sdk/fm_libs.sh)
 # The sources, and which ones each feature switch leaves out: sources.mk, shared with the Bluetooth edition's build
 # inside JieLi's SDK (tools/sdk/open_uv5r.mk).
 include features.mk
@@ -270,6 +271,10 @@ check:
 	$(PYTHON) tests/lang_host.py
 	$(PYTHON) tests/battery_full_host.py
 	$(PYTHON) tests/vox_host.py
+	$(PYTHON) tests/pttlatch_host.py
+	$(PYTHON) tests/pager_audio_host.py
+	$(PYTHON) tests/pcm_phone_host.py
+	$(PYTHON) tests/radiomon_host.py
 	$(PYTHON) tests/app_keys_host.py
 	$(PYTHON) tests/shelf_host.py
 	$(PYTHON) tests/pcm_host.py
@@ -281,6 +286,10 @@ check:
 	$(PYTHON) tools/mkapi.py --check
 	$(PYTHON) tests/help_host.py
 	$(PYTHON) tests/fm_seek_host.py
+	$(PYTHON) tools/mkfmdigits.py --check
+	$(PYTHON) tests/fmradio_host.py
+	$(PYTHON) tests/heard_host.py
+	$(PYTHON) tests/fmweak_host.py
 	$(PYTHON) tests/api_baseline_host.py
 	$(PYTHON) tests/abi_host.py
 	$(PYTHON) tests/stamp_host.py
@@ -308,10 +317,13 @@ check:
 	$(PYTHON) tools/mklang.py --check
 	$(PYTHON) tests/channel_names_host.py
 	node tests/cps_host.mjs
+	node tests/issues_host.mjs
+	node tests/installs_host.mjs
 	node tests/fontpack_host.mjs
 	$(PYTHON) tests/fontpack_c_host.py
 	$(PYTHON) tests/pin_host.py
 	$(PYTHON) tests/analog_host.py
+	$(PYTHON) tests/rxinput_host.py
 	$(PYTHON) tests/adc_host.py
 	$(PYTHON) tests/version_host.py
 	$(PYTHON) tests/scan_view_host.py

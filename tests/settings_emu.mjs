@@ -98,6 +98,7 @@ await put('APRS LONGITUDE', '100.25', '100.25');
 await put('APRS SSID', 7, '7');
 await put('FM RADIO STATION', '101.1', '101.1 MHZ');
 await put('FM RADIO VOLUME', 3, '3');
+{ const l = (await link.cmd('theme get')).find(x => x.startsWith('theme '))?.split(' '); check(l?.length === 11 && l[6] === '2C1F', 'theme get: ten colors, the accent is the default one'); }
 try { await link.cmd('set put 250 1'); check(false, 'an unknown id is refused'); } catch (e) { check(/not in this radio/.test(e.message), 'an unknown id is refused'); }
 for (const s of conf.sections) s.rows = await readSection(link, s.id);
 check(row('FREQUENCY').value === '146.94 MHZ' && row('RX TONE').value === 'D754I' && row('= PRESS').value === 'WEATHER' && row('APRS SSID').value === '7',

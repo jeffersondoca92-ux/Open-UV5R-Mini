@@ -1,6 +1,8 @@
 // The Radio tab of remote.html: the connected radio's settings, its power-on picture and fonts. The rows come from the radio
 // (lib/settings.js); the texts here only explain the ones we know. remote.js owns the link and calls connected(),
 // disconnected() and shown().
+import { buttonBar } from './lib/buttonbar.js';
+import { readRadioTheme, clearRadioTheme } from './lib/radiotheme.js';
 import { readConf, readSection, readOptions, putSetting, readBoot, writeBoot, readFonts, writeFont, useFont, readFontSlot, NoSettings } from './lib/settings.js';
 import { PIC_BYTES, pictureFrom, drawRgb565, BLANK_PICTURE } from './lib/radio.js';
 import { packFont, parseFont, bpcOf } from './lib/fontpack.js';
@@ -30,6 +32,8 @@ const HELP = {
   'VOX': 'Talking keys the radio.', 'DTMF HOLD': 'How long a received code stays on the screen.',
   'SHOW A AS': 'How side A shows a channel.', 'SHOW B AS': 'How side B shows a channel.',
   'BAT SAVE': 'The receiver sleeps part of the time when nothing happens.', 'SLEEP': 'Screen off after this long.', 'CHG SLEEP': 'Off: the radio stays awake while it charges, and sleeps again after you unplug it. It has to see the charger being plugged in.',
+  'PTT LATCH': 'A short tap of PTT keeps transmitting; press PTT again to stop. Without a TX TIMEOUT it stops after 3 minutes.',
+  'RX AUDIO': 'Where apps like P25, DMR and SSTV hear the receiver. Auto uses the wire mod if the radio has it, else the internal input: call details only, no decoded voice on the speaker.',
   'LOCK PTT': 'The key lock also locks PTT.', 'MENU EXIT': 'The menu closes by itself after this long.',
   '= PRESS': 'What the = key does on the main screen.', '= DOUBLE': 'Two quick presses of =.', '= HOLD': 'Holding =.',
   'LAMP PRESS': 'The flashlight key on the main screen. Everywhere else it is still the flashlight.',
@@ -83,10 +87,10 @@ function rowEl(sec, r) {
 // The groups the page shows: the radio's own menus, with its long SYSTEM one split by what a setting is for. A row not
 // named here (a new one, or a build in another language) stays in the radio's own menu.
 const MOVE = {
-  'SCREEN AND SOUND': ['VOLUME', 'BEEP', 'BACKLIGHT', 'BRIGHTNESS', 'SHOW A AS', 'SHOW B AS', 'BATTERY', 'AM FIX', 'RADIO NAME'],
+  'SCREEN AND SOUND': ['VOLUME', 'BEEP', 'BACKLIGHT', 'BRIGHTNESS', 'SHOW A AS', 'SHOW B AS', 'BATTERY', 'AM FIX', 'RX AUDIO', 'RADIO NAME'],
   'KEYS AND LOCK': ['AUTO LOCK', 'LOCK PTT', 'MENU EXIT', '= PRESS', '= DOUBLE', '= HOLD', 'LAMP PRESS', 'A/B HOLD', 'V/M HOLD', 'MENU HOLD', 'BUTTON MAP', 'HOME APP'],
   'BATTERY AND SLEEP': ['BAT SAVE', 'SLEEP', 'CHG SLEEP', 'AWAKE LED', 'SLEEP NOW', 'TASK MANAGER'],
-  'TRANSMIT': ['MIC GAIN', 'MIC METER', 'SIDETONE'],
+  'TRANSMIT': ['MIC GAIN', 'MIC METER', 'PTT LATCH', 'SIDETONE'],
 };
 const ORDER = ['CHANNEL', 'TRANSMIT', 'SCAN', 'SCREEN AND SOUND', 'KEYS AND LOCK', 'BATTERY AND SLEEP'];
 const TITLE = { TRANSMIT: 'Transmit and audio in', SCAN: 'Scan and watch', APPS: 'Apps' };
@@ -219,27 +223,30 @@ async function choose() {
 }
 $('bt-file').addEventListener('change', () => choose().catch(() => pmsg('That is not a picture this browser can open.', 'bad')));
 $('bt-fit').addEventListener('change', () => choose().catch(() => {}));
-async function picJob(what, fn) {
+// the button that was pressed becomes the progress bar
+let running = null;
+async function picJob(id, what, fn) {
   if (!link || job) return;
   if (updating()) return pmsg('Wait for the update.', 'bad');
   job = true; buttons();
-  pmsg(what + '…'); $('bt-bar').hidden = false; $('bt-bar').value = 0;
+  pmsg(''); running = buttonBar($(id), what);
   try { await fn(link); } catch (e) { pmsg(e.message, 'bad'); }
-  job = false; $('bt-bar').hidden = true; buttons();
+  await running.done(); running = null;
+  job = false; buttons();
 }
-const progress = p => { $('bt-bar').value = p; };
-$('bt-up').addEventListener('click', () => picJob('Uploading', async l => {
+const progress = p => running?.progress(p);
+$('bt-up').addEventListener('click', () => picJob('bt-up', 'Uploading', async l => {
   await writeBoot(l, pic, { progress });
   pmsg('Saved. Restart the radio to see it.', 'good');
 }));
-$('bt-read').addEventListener('click', () => picJob('Reading', async l => {
+$('bt-read').addEventListener('click', () => picJob('bt-read', 'Reading', async l => {
   pic = await readBoot(l, { progress });
   drawRgb565($('bt-pic'), pic);
   pmsg(pic.every(x => x === 0xFF) ? 'The radio has no picture.' : 'The radio\'s picture. Download it to keep it.', 'good');
 }));
 $('bt-off').addEventListener('click', () => {
   if (!confirm('Remove the power-on picture? Download it first to keep a copy.')) return;
-  picJob('Removing the picture', async l => {
+  picJob('bt-off', 'Removing', async l => {
     await writeBoot(l, BLANK_PICTURE(), { progress });
     pmsg('Removed. The radio starts on its main screen.', 'good');
   });
@@ -322,16 +329,17 @@ $('ft-file').addEventListener('change', async () => {
   await convert();
 });
 
-async function fontJob(what, fn) {
+async function fontJob(id, what, fn) {
   if (!link || job) return;
   if (updating()) return fontMsg('Wait for the update.', 'bad');
   job = true; buttons();
-  fontMsg(what + '…'); $('ft-bar').hidden = false; $('ft-bar').value = 0;
+  fontMsg(''); running = buttonBar($(id), what);
   try { await fn(link); } catch (e) { fontMsg(e.message, 'bad'); }
-  job = false; $('ft-bar').hidden = true; buttons();
+  await running.done(); running = null;
+  job = false; buttons();
   if (link) readSlots();
 }
-const fprogress = p => { $('ft-bar').value = p; };
+const fprogress = p => running?.progress(p);
 // A system from before the menu font answers 'font get' with two fields: no 'Menus and settings' then.
 function setSysChoice(ok) {
   for (const o of $('ft-for').options)
@@ -489,7 +497,7 @@ $('ft-edit').addEventListener('pointerdown', ev => { painting = !ev.shiftKey; $(
 $('ft-edit').addEventListener('pointermove', ev => { if (painting !== null) paint(ev, painting); });
 $('ft-edit').addEventListener('pointerup', () => { painting = null; });
 $('ft-char').addEventListener('change', () => { edChar = +$('ft-char').value; drawEditor(); });
-$('ft-pull').addEventListener('click', () => fontJob('Reading the slot', async l => {
+$('ft-pull').addEventListener('click', () => fontJob('ft-pull', 'Reading', async l => {
   const n = +$('ft-slot').value, p = parseFont(await readFontSlot(l, n));
   if (!p.ok) throw new Error(`Slot ${n} has no font (${p.why}).`);
   showSlotFont(p, `Read slot ${n}.`);
@@ -509,11 +517,11 @@ const pack = () => packFont({ width: ftFont.width, height: ftFont.height, name: 
 const keepFont = () => { try { rememberFont(pack()); } catch {} };   // the job says what is wrong
 $('ft-up').addEventListener('click', keepFont);
 $('ft-use').addEventListener('click', keepFont);
-$('ft-up').addEventListener('click', () => fontJob('Uploading', async l => {
+$('ft-up').addEventListener('click', () => fontJob('ft-up', 'Uploading', async l => {
   await writeFont(l, +$('ft-slot').value, pack(), { progress: fprogress });
   fontMsg(`Saved in slot ${$('ft-slot').value}. Pick it in THEME on the radio, or press Upload and use.`, 'good');
 }));
-$('ft-use').addEventListener('click', () => fontJob('Uploading', async l => {
+$('ft-use').addEventListener('click', () => fontJob('ft-use', 'Uploading', async l => {
   const slot = +$('ft-slot').value;
   await writeFont(l, slot, pack(), { progress: p => fprogress(p * 0.8) });
   const target = await applyFont(l, slot);
@@ -522,7 +530,7 @@ $('ft-use').addEventListener('click', () => fontJob('Uploading', async l => {
     : target === 'sys' ? 'Saved and in use: every screen draws its text in it.'
     : 'Saved and in use: the channel name and every screen draw it.', 'good');
 }));
-$('ft-builtin').addEventListener('click', () => fontJob('Choosing the built-in font', async l => {
+$('ft-builtin').addEventListener('click', () => fontJob('ft-builtin', 'Choosing', async l => {
   const target = await applyFont(l, 0);
   fontMsg(target === 'name' ? 'The built-in font is back on the main screen.'
     : target === 'sys' ? 'The built-in font is back on every screen.'
@@ -531,7 +539,7 @@ $('ft-builtin').addEventListener('click', () => fontJob('Choosing the built-in f
 $('ft-clear').addEventListener('click', () => {
   const slot = +$('ft-slot').value;
   if (!confirm(`Remove the font in slot ${slot}?`)) return;
-  fontJob('Removing the font', async l => {
+  fontJob('ft-clear', 'Removing', async l => {
     await l.cmd('font x ' + slot, 10000);
     fontMsg(`Slot ${slot} is empty.`, 'good');
   });
@@ -553,12 +561,14 @@ $('fh-form').addEventListener('submit', async e => {
 });
 
 $('s-again').addEventListener('click', load);
+addEventListener('focus', () => { const l = link; if (l && !job) readRadioTheme(l, () => link === l); });
 
 // --- remote.js
 export const busy = () => job;
-export function connected(l) { link = l; conf = null; load(); }
+export function connected(l) { link = l; conf = null; load(); readRadioTheme(l, () => link === l); }
 export function disconnected() {
   link = conf = null;
+  clearRadioTheme();
   opts.clear();
   renderSettings();
   $('boot').hidden = $('fonts').hidden = $('fh').hidden = $('s-old').hidden = $('s-nosave').hidden = true;

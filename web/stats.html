@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Statistics, Open UV-5R Mini</title>
+<link rel="stylesheet" href="style.css">
+<meta name="theme-color" content="#eef0ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131715" media="(prefers-color-scheme: dark)">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <div>
+      <p class="brand">Open UV-5R Mini</p>
+      <h1>Statistics</h1>
+    </div>
+    <nav class="site-nav" aria-label="Pages">
+      <a href="index.html">Home</a>
+      <a href="flash.html"><span class="long">Build and flash</span><span class="short">Flash</span></a>
+      <a href="remote.html#remote"><span class="long">Remote control</span><span class="short">Remote</span></a>
+      <a href="remote.html#apps">Apps</a>
+      <a href="remote.html#channels">Channels</a>
+      <a href="remote.html#radio">Radio</a>
+      <a href="wiki/index.html">Wiki</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap home">
+  <p class="lead" id="s-since">Counted since December 28, 2026.</p>
+  <p class="stat-date" id="s-pick" hidden>
+    <label>See the numbers on <input type="date" id="s-date"></label>
+    <button type="button" id="s-now" hidden>Back to now</button>
+  </p>
+  <p id="s-msg" class="msg">Getting the numbers from GitHub.</p>
+  <dl class="counts" id="s-totals"></dl>
+  <section id="b-radios" hidden><h2>Radios flashed</h2><p class="lead">Only flashes that the radio confirmed, by the stock firmware it had. A failed flash is not counted, and neither is flashing the same kind of radio again from the same browser.</p><div id="s-radios"></div></section>
+  <section id="b-apps" hidden>
+    <h2>Apps</h2>
+    <p class="lead">Tap a thumb on an app's card on the <a href="remote.html#apps">Apps page</a> to say whether it works
+      on your radio. Thumbs up also counts the reports on GitHub that it works.</p>
+    <table class="app-stats">
+      <thead><tr><th>App</th><th>Installs</th><th>Thumbs up</th><th>Thumbs down</th><th>Open issues</th></tr></thead>
+      <tbody id="s-apps"></tbody>
+    </table>
+  </section>
+  <section id="b-from" hidden><h2>Where visitors come from</h2><p class="lead">Each device counts once a day for each place.</p><div id="s-from"></div></section>
+  <section id="b-use" hidden><h2>Where it is used</h2><p class="lead">Each device counts once a day.</p><div id="s-use"></div></section>
+  <section id="b-remote" hidden><h2>Remote app downloads</h2><p class="lead">GitHub's own count of every download of the app's files. It is not a count of people: it includes repeat downloads, the apps updating themselves and our own testing.</p><div id="s-remote"></div></section>
+  <section>
+    <h2>What is counted</h2>
+    <p>When a flash, an update or an app install from this site finishes, your browser downloads a tiny file, and GitHub
+      counts how often each file was downloaded. Nothing about you or your radio is sent beyond the file's name, such as
+      <code>app-dmr.txt</code>. We have no server of our own and see only the totals. GitHub sees the download, as it
+      does when you open the page.</p>
+    <p>A flash is counted only when the radio confirms it, and an update only when the radio comes back running it.</p>
+    <p>A browser set to "Do not track" or Global Privacy Control is not counted. A radio or an app is counted once for each
+      browser, and you can vote once on each app. A thumb you tap is always counted. Anyone could download the files, so read the numbers as close, not exact.</p>
+  </section>
+</main>
+
+<script type="module" src="lib/stats.js"></script>
+</body>
+</html>

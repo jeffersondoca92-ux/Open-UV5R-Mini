@@ -17,9 +17,19 @@ static unsigned bad;
 
 void EXTFLASH_Read(uint32_t a, uint8_t *b, uint32_t n) { memcpy(b, ext + a, n); }
 uint32_t EXTFLASH_ReadId(void) { return EXTFLASH_ID; }
-int EXTFLASH_Erase4K(uint32_t a) { memset(ext + a, 0xFF, 0x1000); return 0; }
+static int ops = -1;                      /* erases and programs until the power goes; -1: it stays */
+static bool dead(void) { return ops >= 0 && ops-- == 0 ? (ops = 0, true) : false; }
+int EXTFLASH_Erase4K(uint32_t a)
+{
+	if (dead())
+		return -1;
+	memset(ext + a, 0xFF, 0x1000);
+	return 0;
+}
 int EXTFLASH_Program(uint32_t a, const uint8_t *b, uint32_t n)
 {
+	if (dead())
+		return -1;
 	for (uint32_t i = 0; i < n; i++) {
 		ext[a + i] &= b[i];
 		if (ext[a + i] != b[i]) {
@@ -192,6 +202,114 @@ static void big_and_twins(void)
 	CHECK(ext[EXTFLASH_APPS_LO + 10u * MAP_SECTOR] == 0xFF, "and the second head is gone");
 }
 
+/* Sean's radio on 2026-12-29: 41 apps, 54 sectors free in twelve holes, the longest 11, and a big app of 13 to update.
+ * {first sector, sectors}; the holes are what is between. */
+static const uint8_t MAP41[][2] = {
+	{ 1, 3 }, { 4, 3 }, { 7, 3 }, { 10, 3 }, { 24, 3 }, { 27, 3 }, { 30, 3 }, { 33, 3 }, { 36, 4 }, { 40, 3 }, { 51, 3 }, { 55, 3 },
+	{ 58, 3 }, { 61, 3 }, { 64, 13 }, { 77, 3 }, { 81, 4 }, { 90, 3 }, { 93, 3 }, { 96, 3 }, { 99, 4 }, { 103, 3 }, { 106, 5 },
+	{ 111, 5 }, { 116, 7 }, { 123, 3 }, { 129, 4 }, { 133, 6 }, { 139, 3 }, { 150, 4 }, { 154, 3 }, { 157, 4 }, { 164, 3 },
+	{ 170, 6 }, { 180, 4 }, { 184, 7 }, { 191, 10 }, { 201, 14 }, { 218, 7 }, { 225, 13 }, { 238, 14 },
+};
+#define N41 (sizeof MAP41 / sizeof MAP41[0])
+
+static void pieces_make(void)
+{
+	char name[13];
+
+	fresh();
+	for (unsigned i = 0; i < N41; i++) {
+		uint32_t size = (MAP41[i][1] - 2u) * 0x1000u - 0x100u;
+		uint8_t id = (uint8_t)(100u + i);
+		snprintf(name, sizeof name, "A%u", i);
+		if (size > MAP_RUN_LEN) {
+			uint32_t crc = make(id, name, size, (uint8_t)i);
+			if (SHELF_Begin(size))
+				fails++;
+			for (uint32_t o = 0; o < size; o += 256u)
+				if (SHELF_Page(o, img + o, 256))
+					fails++;
+			if (SHELF_End(crc, yes))
+				fails++;
+		} else if (put(id, name, size, (uint8_t)i))
+			fails++;
+		fill_data(id, (uint8_t)(i * 3u));
+	}
+	/* they lie one after another now: from the last, each to where it is on the radio */
+	for (unsigned i = N41; i--; ) {
+		uint8_t *b = ext + EXTFLASH_APPS_LO;
+		uint32_t from = find((uint8_t)(100u + i))->sector, to = MAP41[i][0], n = MAP41[i][1];
+		if (from == to)
+			continue;
+		memmove(b + to * 0x1000u, b + from * 0x1000u, n * 0x1000u);
+		memset(b + from * 0x1000u, 0xFF, (to - from < n ? to - from : n) * 0x1000u);
+	}
+	SHELF_Init();
+}
+
+static bool whole41(int but)              /* each app there: its image as its CRC says, and its data */
+{
+	unsigned n = 0;
+
+	for (int i = 0; SHELF_App(i); i++) {
+		const ShelfApp_t *a = SHELF_App(i);
+		const uint8_t *b = ext + EXTFLASH_APPS_LO + a->sector * 0x1000u;
+		if (PATCH_Crc32(0, b + 0x100, a->size) != a->crc || (a->id != but && !has_data(a->id, (uint8_t)((a->id - 100u) * 3u))))
+			return false;
+		n++;
+	}
+	return n == N41;
+}
+
+static void pieces(void)
+{
+	static uint8_t was[sizeof ext];
+	const uint32_t size = 11u * 0x1000u - 0x100u;
+	int total, lost = 0;
+
+	pieces_make();
+	CHECK(whole41(0) && SHELF_Free() == 54, "41 apps, 54 sectors free in pieces");
+	memcpy(was, ext, sizeof ext);
+	const char *why = SHELF_Begin(size);
+	CHECK(!why, "a big one of 13 sectors gets its room");
+	CHECK(whole41(0) && SHELF_Free() == 54, "and every app is whole, with its data");
+	SHELF_Init();
+	CHECK(whole41(0), "after a restart too");
+
+	uint32_t crc = make(114, "A14", size, 0x99);
+	why = SHELF_Begin(size);
+	for (uint32_t o = 0; !why && o < size; o += 256u)
+		why = SHELF_Page(o, img + o, 256);
+	if (!why)
+		why = SHELF_End(crc, yes);
+	CHECK(!why && whole41(0) && find(114)->crc == crc, "the update goes in and keeps its data");
+
+	/* the power goes after each erase or program on the way */
+	memcpy(ext, was, sizeof ext);
+	SHELF_Init();
+	ops = 1000000;
+	(void)SHELF_Begin(size);
+	total = 1000000 - ops;
+	for (int k = 0; k < total; k++) {
+		memcpy(ext, was, sizeof ext);
+		ops = -1;
+		SHELF_Init();
+		ops = k;
+		(void)SHELF_Begin(size);
+		ops = -1;
+		SHELF_Init();
+		lost += !whole41(0);
+		if (k % 16 == 0 && SHELF_Begin(size))      /* and it can be asked again */
+			lost++;
+	}
+	printf("      %d places for the power to go\n", total);
+	CHECK(total > 20 && !lost, "the power goes anywhere on the way: no app and no data lost");
+
+	memcpy(ext, was, sizeof ext);
+	SHELF_Init();
+	why = SHELF_Begin(0xBF00);
+	CHECK(!why && whole41(0), "the biggest there is, too");
+}
+
 /* a module of the main flash at at, or (copy) a copy of a shelf app there */
 static void head_at(uint32_t at, bool copy, uint32_t size, uint32_t data_load, uint32_t data_len)
 {
@@ -238,6 +356,7 @@ int main(void)
 	memset(m, 0xFF, MAP_END - MAP_MODULES);
 	shelf();
 	big_and_twins();
+	pieces();
 	loader();
 	CHECK(!bad, "no program over unerased bytes");
 	printf(fails ? "shelf_host: %d FAILED\n" : "shelf_host: all passed\n", fails);

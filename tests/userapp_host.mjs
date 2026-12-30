@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { baseFS, compile, link } from '../web/lib/buildcore.js';
 import { SDK_LIBS, BUILTINS } from '../web/lib/plan.js';
-import { hasNeeds, buildUser, forShelf, place, pickId, siteSlots, versionOf, nameOf, complaints, unitsOf } from '../web/lib/userapp.js';
+import { hasNeeds, systemOk, buildUser, forShelf, place, pickId, siteSlots, versionOf, nameOf, complaints, unitsOf } from '../web/lib/userapp.js';
 import { splitFiles, joinFiles, sourcesOf } from '../web/lib/appfiles.js';
 import { readConf, readSection, readOptions, putSetting } from '../web/lib/settings.js';
 import { APPS } from '../web/lib/appinfo.js';
@@ -47,6 +47,9 @@ async function make(code, mods = null, taken = [], over = {}) {
 const EXTRA = appNames();
 const ex = n => EXTRA.includes(n) ? appCode(n) : ['coin', 'ball'].includes(n) ? own(n) : readFileSync(`web/examples/${n}.c`, 'utf8');
 const hello = ex('hello');
+// a patch release has a letter after its number (issue 341)
+for (const v of ['1.0.29', '1.0.29a', 'x']) check(systemOk({ 'src/app/version.h': `#define FW_VERSION "${v}"` }, '#define APP_SYSTEM "1.0.29"') === (v !== 'x'), `APP_SYSTEM on system ${v}`);
+check(systemOk(files, '#define APP_SYSTEM "1.0.18"'), 'the version in these sources is read');
 
 const built = {};
 for (const n of ['hello', 'dice', 'watch', 'coin', 'ball', 'keys', 'serial', 'rf', 'fkey']) {
@@ -72,7 +75,7 @@ for (const n of EXTRA) {
 }
 for (const n of EXTRA) {
   const m = manifestOf(n), e = ents.find(x => x.name === m.name);
-  check(/^\w+\.c(pp)?$/.test(sourcesOfApp(n)[0]) && sourcesOfApp(n)[0].startsWith(n + '.') && m.picture === n + '.png' && e.title === m.title && e.text === m.description && e.author === (m.author || '') && e.cat === (m.mod ? 'Hardware mod' : /^[ \t]*#[ \t]*define[ \t]+APP_HOME[ \t]+1/m.test(ex(n)) ? 'Home screens' : m.category) && verText(e.ver) === m.version && (m.mod || e.rf ? e.warn.includes(m.warning || '') : e.warn === (m.warning || '')), `${n}: the card is what its manifest says`);
+  check(/^[\w-]+\.c(pp)?$/.test(sourcesOfApp(n)[0]) && sourcesOfApp(n)[0].startsWith(n + '.') && m.picture === n + '.png' && e.title === m.title && e.text === m.description && e.author === (m.author || '') && e.cat === (m.mod ? 'Hardware mod' : /^[ \t]*#[ \t]*define[ \t]+APP_HOME[ \t]+1/m.test(ex(n)) ? 'Home screens' : m.category) && verText(e.ver) === m.version && (m.mod || e.rf ? e.warn.includes(m.warning || '') : e.warn === (m.warning || '')), `${n}: the card is what its manifest says`);
 }
 check(radio.ext.length === Math.min(EXTRA.length, 32) && new Set(radio.ext.map(m => m.id)).size === radio.ext.length, 'up to 32 of them in one radio: ' + radio.ext.map(m => `${m.id} ${m.name}`).join(', '));
 check(radio.shelf.free === 255 - radio.ext.reduce((a, m) => a + m.sectors, 0), `${radio.shelf.free * 4} KB left`);

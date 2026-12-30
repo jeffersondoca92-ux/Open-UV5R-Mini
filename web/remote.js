@@ -1,14 +1,17 @@
 // remote.html: the link to the radio, the Apps tab (apps.js) and the remote control. lib/remote.js does the protocol.
 import { SerialRemote, BleRemote, parseScreen, Picture } from './lib/remote.js';
-import { Player } from './lib/audio.js';
-import { connected, disconnected, updating } from './apps.js';
+import { Player, EQ_BANDS, EQ_Q } from './lib/audio.js';
+import { EqGraph } from './lib/eqgraph.js';
+import { connected, disconnected, updating, radioHave, modeApps } from './apps.js';
 import * as tools from './tools.js';
 import * as radiopage from './radiopage.js';
 import * as cps from './cps.js';
 import * as make from './make.js';
 import * as sources from './sources.js';
 import * as webapps from './webapps.js';
+import { canStayOn, stayOn } from './lib/awake.js';
 import { asApp, phone } from './lib/pwa.js';
+import { inApp } from './lib/getapp.js';
 
 const $ = id => document.getElementById(id);
 const get = k => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -131,7 +134,8 @@ async function cpsRelease() {
   if (link && !timer) { timer = setInterval(poll, link.ble ? 1000 : 200); poll(); }
 }
 // what cps.js asks of the page; it has no link of its own
-cps.usePort({ state: () => (!link ? 'none' : link instanceof SerialRemote ? 'cable' : 'bluetooth'), borrow: cpsBorrow, release: cpsRelease });
+cps.usePort({ state: () => (!link ? 'none' : link instanceof SerialRemote ? 'cable' : 'bluetooth'), borrow: cpsBorrow, release: cpsRelease,
+  modes: () => ({ apps: radioHave()?.all.map(({ id, name }) => ({ id, name })) || null, known: modeApps() }) });
 
 async function connect(kind, port = null) {       // port: one this page had open before, or its Bluetooth radio (no picker, no complaints)
   if (connecting) return false;               // a second click while the first still waits for the radio
@@ -157,20 +161,23 @@ async function connect(kind, port = null) {       // port: one this page had ope
     msg('Connected: ' + (pong[0] || 'radio'), 'good');
     log('> ping  ' + pong.join(' '));
     $('b-off').disabled = false;
-    $('b-listen').disabled = false;
+    $('b-listen').disabled = $('b-sound').disabled = false;
     document.body.classList.add('linked');
     document.documentElement.classList.add('linked-app');
     pic = null; noPic = noStream = stream = false; stateAt = 0;
     timer = setInterval(poll, kind === 'ble' ? 1000 : 200);
     poll();
-    connected(l, restarted).finally(() => { make.linkChanged(); sources.render(); });
+    connected(l, restarted).finally(() => { make.linkChanged(); sources.render(); cps.appsChanged(); });
     tools.connected(l);
+    autoListen();
     webapps.connected(l, () => updating() || !!cpsRaw);
     cps.linkChanged();
   } catch (e) {
     if (l) await l.close();
     link = null;
-    if (!port) msg('Not connected: ' + (e.message === 'no reply' ? 'no answer. Turn the radio on and check the cable.' : e.message), 'bad');
+    const pair = kind === 'ble' && /authenticat|authoriz|pair|encrypt/i.test(e.message)
+      ? ' To pair again: remove the radio from this phone’s or computer’s Bluetooth list, then on the radio switch MENU, BLUETOOTH off and on, and connect within 2 minutes.' : '';
+    if (!port) msg('Not connected: ' + (e.message === 'no reply' ? 'no answer. Turn the radio on and check the cable.' : e.message) + pair, 'bad');
   }
   connecting = false;
   $('b-cable').disabled = $('b-ble').disabled = false;
@@ -195,7 +202,7 @@ async function lost(dev, why = 'The radio is out of reach. Looking for it…') {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake?.(); keepAwake(); } });
 
 // the phone's own screen stays on while the remote control is open, if asked for; a lock keeps the page from being put to sleep
-let screenLock = null, held = false;
+let free = null, held = false;
 async function keepAwake() {
   if (link && !held && navigator.locks) {
     held = true;
@@ -203,12 +210,10 @@ async function keepAwake() {
       const t = setInterval(() => { if (!link && !want) { clearInterval(t); r(); } }, 2000);
     })).catch(() => {}).finally(() => { held = false; });
   }
-  try {
-    if (!$('awake').checked || !link) { await screenLock?.release(); screenLock = null; }
-    else if (!document.hidden) screenLock = await navigator.wakeLock.request('screen');
-  } catch { /* not now */ }
+  if ($('awake').checked && link) free ||= stayOn();
+  else { free?.(); free = null; }
 }
-$('awake-row').hidden = !navigator.wakeLock;
+$('awake-row').hidden = !canStayOn();
 $('awake').checked = get('awake') === '1';
 $('awake').addEventListener('change', () => { set('awake', $('awake').checked ? '1' : '0'); keepAwake(); });
 // the state, log and command box are the side column on a computer; on a phone they are a sheet that starts closed
@@ -218,7 +223,7 @@ setAdv();
 narrow.addEventListener?.('change', setAdv);
 // on a phone Listen sits in the top bar, not in a row of its own
 const placeListen = () => (narrow.matches ? $('b-one').parentElement : $('link-row'))
-  .insertBefore($('b-listen'), narrow.matches ? $('b-one') : null);
+  .insertBefore($('b-sound'), narrow.matches ? $('b-one') : null);
 placeListen();
 narrow.addEventListener?.('change', placeListen);
 
@@ -252,17 +257,65 @@ async function disconnect(gone) {
   keepAwake();
   $('b-off').disabled = true;
   listenOff();
-  $('b-listen').disabled = true;
+  $('b-listen').disabled = $('b-sound').disabled = true;
+  $('listen-sheet').close();
   document.body.classList.remove('linked');
   document.documentElement.classList.remove('linked-app');
   msg('Disconnected.');
 }
 // Listen: the radio sends what it hears (app/audiolink.h), the page plays it
 let player = null;
+// in the app, if asked for: it starts by itself (a browser would not play sound nobody pressed for)
+const autoListen = () => { if (inApp && get('autolisten') === '1' && link && !player) $('b-listen').click(); };
+$('autolisten-row').hidden = !inApp;
+$('autolisten').checked = get('autolisten') === '1';
+$('autolisten').addEventListener('change', () => { set('autolisten', $('autolisten').checked ? '1' : '0'); autoListen(); });
+// the drawer: Listen itself, how loud (kept on this device) and the app's auto listen
+function setLevel(db) {
+  const r = $('listen-db');
+  r.value = db;                                   // the slider keeps it in range
+  $('listen-db-out').textContent = `${r.value > 0 ? '+' : ''}${r.value} dB`;
+  set('listendb', r.value);
+  player?.level(+r.value);
+}
+$('b-sound').addEventListener('click', () => { $('listen-sheet').showModal(); eq.draw(); });
+$('listen-close').addEventListener('click', () => $('listen-sheet').close());
+$('listen-sheet').addEventListener('click', e => {      // a tap outside closes it: there the target is the dialog itself
+  const s = e.currentTarget;
+  const r = s.getBoundingClientRect();
+  if (e.target === s && (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right)) s.close();
+});
+$('listen-db').addEventListener('input', () => setLevel(+$('listen-db').value));
+$('listen-down').addEventListener('click', () => setLevel(+$('listen-db').value - 1));
+$('listen-up').addEventListener('click', () => setLevel(+$('listen-db').value + 1));
+$('listen-zero').addEventListener('click', () => setLevel(0));
+setLevel(+get('listendb') || 0);
+// the equalizer (lib/eqgraph.js), kept on this device like the level
+const eq = new EqGraph($('listen-eq'), i => { eqBand(i); keepEq(); });
+function eqBand(i) {                             // band i to the player, and what the Q slider is about
+  player?.band(i, eq.gain[i], eq.q[i]);
+  const f = EQ_BANDS[eq.at];
+  $('listen-band').textContent = `${f < 1000 ? f + ' Hz' : f / 1000 + ' kHz'}, ${eq.gain[eq.at] > 0 ? '+' : ''}${eq.gain[eq.at]} dB`;
+  $('listen-q').value = eq.q[eq.at];
+  $('listen-q-out').textContent = `Q ${eq.q[eq.at].toFixed(1)}`;
+}
+function keepEq() { set('listeneq', eq.gain.join(',')); set('listenq', eq.q.join(',')); }
+function setEq(gains, qs = []) {
+  EQ_BANDS.forEach((f, i) => { eq.gain[i] = +gains[i] || 0; eq.q[i] = +qs[i] || EQ_Q; });
+  EQ_BANDS.forEach((f, i) => eqBand(i));
+  eq.draw(); keepEq();
+}
+$('listen-q').addEventListener('input', () => { eq.q[eq.at] = +$('listen-q').value; eq.draw(); eqBand(eq.at); keepEq(); });
+$('listen-flat').addEventListener('click', () => setEq([]));
+// less rumble, more of the range that consonants are in
+$('listen-voice').addEventListener('click', () => setEq([-12, -12, -9, -6, -3, 0, 0, 0, 1, 4, 7, 2, -6, -9, -12]));
+setEq((get('listeneq') || '').split(','), (get('listenq') || '').split(','));
+addEventListener('resize', () => eq.draw());
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => eq.draw());
 function listenOff() {
   player?.stop(); player = null;
   if (link) link.onAudio = null;
-  $('b-listen').textContent = 'Listen';
+  $('b-listen').textContent = $('b-sound').textContent = 'Listen';
 }
 $('b-listen').addEventListener('click', async () => {
   if (!link) return;
@@ -270,11 +323,25 @@ $('b-listen').addEventListener('click', async () => {
   player = new Player();
   player.start();
   const p = player;
-  link.onAudio = l => p.feed(l);
+  let said = 0;
+  link.onAudio = l => {
+    p.feed(l);
+    const part = p.arriving(), now = performance.now();
+    if (part === null || now - said < 2000) return;
+    said = now;
+    if (part < 0.9) msg(`Listening. Only ${Math.round(part * 100)} % of the sound is getting through, so it has holes.`, 'bad');
+    else msg('Listening.', 'good');
+  };
   $('b-listen').textContent = 'Stop';
+  $('b-sound').textContent = 'Listening';
+  p.level(+$('listen-db').value);
+  EQ_BANDS.forEach((f, i) => p.band(i, eq.gain[i], eq.q[i]));
   try {
-    const r = await link.cmd('audio 1');
-    if (!/1/.test(r.join(' '))) throw new Error('no AUDIO LINK in this build');
+    // as bytes over Bluetooth, which fits better. Not with an older lib/remote.js left in the browser's cache: it reads
+    // those as text, and nothing plays
+    let r = await link.cmd(link.takesBytes ? 'audio 2' : 'audio 1');
+    if (!/1/.test(r.join(' '))) r = await link.cmd('audio 1');   // a radio from before that
+    if (!/1/.test(r.join(' '))) throw new Error('the firmware in the radio is too old for it, or was built without it');
   } catch (e) { listenOff(); msg('Listen: ' + e.message, 'bad'); }
 });
 $('b-cable').addEventListener('click', () => { document.body.classList.remove('choosing'); connect('cable'); });

@@ -8,14 +8,14 @@ the page. **No build is known to be safe to flash** (read [TESTING.md](TESTING.m
 
 1. Open the page (`flash.html` on the site; the front page, `index.html`, is the about page) in **Chrome or Edge** on a desktop computer (other browsers can build but not flash).
 2. **Your radio**: hold `8` while switching on. Pick the kind it shows, `5RMINI NRF` (stock V0.27) or
-   `5RMINI NRFB` (stock V0.04). NRFB has run on one radio so far and asks for one more tick. Picking the other kind
+   `5RMINI NRFB` (stock V0.04). Picking the other kind
    throws away the files, the build and the ticks; a file of one kind is refused for the other (stock file, patch,
    loader, settings address and the update mode's marker are each checked: `KINDS` in `web/lib/ufw.js`).
 3. The page downloads the two outside files into your browser by itself: that kind's stock file from its MEGA link
    (decrypted in the page with the link's key) and MM9PDY's to-stock patch (it adds the update loader the stock
    file lacks) from the site's own unmodified copy, else from his GitHub repo at a pinned commit. Each must match its pinned SHA-256. If a download
    fails, load your own copies (see [BUILDING.md](BUILDING.md) section 2).
-4. **Version, apps and features**: pick a release, a branch's newest commit or a recent commit, or type any commit hash,
+4. **Options**: the screen language is in view; everything else is under **Advanced**. There, pick a release, a branch's newest commit or a recent commit, or type any commit hash,
    branch or tag. The feature list is that version's own `features.mk` (a switch you set keeps its setting in
    every version that has it). The page shows the same `git checkout` and `make` commands for a PC build.
    The switches include Screen language (0 to 7) and Classic Bluetooth (off by default; about 25 KB, [BLUETOOTH-CLASSIC](BLUETOOTH-CLASSIC.md)).
@@ -25,12 +25,14 @@ the page. **No build is known to be safe to flash** (read [TESTING.md](TESTING.m
    SUB-GHZ and APRS start **off** on the page and are marked experimental, whatever `features.mk` says
    (`EXPERIMENTAL` in `web/app.js`); tick them to build them in. Bluetooth follows `features.mk`: `ENABLE_BT_LE` and
    `ENABLE_BT_PAIRED_ONLY` are on.
-5. **Build**. The first time it downloads the compiler (about 21 MB, kept by the browser); a build takes a few
+5. **Build** happens when you press Begin flash. To build without flashing, open **Advanced: build and download**
+   in step 3. The first time it downloads the compiler (about 21 MB, kept by the browser); a build takes a few
    seconds. Then the page combines it with your files and shows every check (the same as
    `tools/ufwcheck.py` and `tools/uv5r_flasher.py`). You can download `firmware.bin` or the `.ufw`.
-6. **Flash**: tick that you've read the risks, and that you can open
-   the case and recover the radio with the ROM rescue mode; press Flash, pick the cable's port, then switch the radio on with **PTT-A** + `=` held. If an update
-   stops part-way: switch the radio off and on with no keys and press Flash again; the loader carries on.
+6. **Flash**: tick that you've read the risks and press **Begin flash**. A window takes you through it: connect the
+   cable, switch the radio on with **PTT-A** + `=` held, then pick the cable's port. Its last step also asks you to
+   confirm that you can open the case and recover the radio with the ROM rescue mode. If an update stops part-way:
+   switch the radio off and on with no keys and press Begin flash again; the loader carries on.
 
 ## What the site holds, and what it doesn't
 
@@ -66,6 +68,8 @@ image that it asked for. Transmit is limited by the firmware itself (TX LOCK = H
 | The cable update session over Web Serial | `web/lib/flasher.js` (port of `flash_radio` in `tools/uv5r_flasher.py`) |
 | The toolchain as WebAssembly | `web/toolchain/build-wasm.sh`: pi32v2-llvm cross-built with wasi-sdk, with YoWASP's WASI patch and our small fix-ups (`*-fixups.pl`); about an hour on 24 cores |
 | The Apps page: every app, with or without a radio | `web/apps.js`, `lib/appinfo.js` (names, pictures, texts), `lib/market.js` |
+| Issues and thumbs of an app, always shown for our apps: counts (0 too) from `issues.json` on the apps repository's `stats` branch, written by its `app-issues` workflow; the links open GitHub | `web/lib/issues.js` |
+| The install count: a finished flash (not one back to stock) or system update downloads one tiny file of the apps repository's release `installs`; GitHub's download count is the number. A flash has a file for each stock version (NRF V0.26 and V0.27, NRFB V0.04 and V0.05); an update only NRF or NRFB, as V0.04 and V0.05 run the same firmware. The browser keeps which radios it has counted. Nothing with Do Not Track or Global Privacy Control | `web/lib/installs.js` |
 | The Radio tab: a home list and its pages (`#radio/firmware`). A new page is a row in the list, a `<div class="rpage" data-page="…">` and a title | `web/remote.html`, `web/radiopage.js` |
 | The ready-built apps | `web/tools/mkmarket.mjs` (Node, the same toolchain: `nodebuild.mjs`) → `market/index.json`, `market/<sha>/<id>.bin` |
 | The site | `python web/tools/mksite.py` → `build/site/` (needs node for the apps; `--no-market` without) |
@@ -138,6 +142,10 @@ CHIRP, `uv5r_flasher.py`): close it first.
   priority 3 s after loading. It stops if 1.5 MB have not come in 3 s, and does not start with data saver on.
 - **Apps from other people** (on the Apps page, `sources.js`, `lib/repos.js`, `lib/ownbuild.js`): apps in a GitHub repository whose link
   was pasted, built on the page like one's own. The browser asks GitHub for the list and the files, nothing else goes there.
+- **Modes of apps in the CPS** (`lib/modes.js`): Modulation/Mode offers the modes of the apps in the connected radio. A channel
+  holds an app's number, which differs from radio to radio, so a backup also names the modes (`modes`) and the page turns
+  them into this radio's numbers. A mode whose app is missing stays on the channel under the number the installer
+  (`shelfId` in `lib/userapp.js`) will give that app; until then the channel plays FM.
 - **The CPS, the Channels tab** (`remote.html#channels`, `cps.js`, `lib/cps.js`): channels, zones, the setting bytes, DTMF and ANI,
   the VFOs and files. It uses the page's one connection at the top: for a read or a write it borrows the cable's raw bytes
   (115200, the protocol of `src/app/program.c`), or the Bluetooth link, and gives them back after, and until then nothing else sends: the
@@ -171,7 +179,7 @@ CHIRP, `uv5r_flasher.py`): close it first.
 - **Apps with their own web page** (`webapps.js`, `lib/webapp.js`, `web/tools/mkwebapps.mjs`): an app of UV-5R-Mini-Apps
   with a `web/` folder gets a page, and an **Open** button appears on its card. Open sends `!open NAME`; the page shows
   under the link bar while the app is open and closes when it is left. A page fills the window and has a **Full screen**
-  button where the browser has one. DECK is the fuller example and WEB DEMO the test app ([WEB-APPS](WEB-APPS.md)). Not
+  button where the browser has one. PAGER and DECK are the fuller examples and WEB DEMO the test app ([WEB-APPS](WEB-APPS.md)). Not
   yet tried on a radio.
 
 Used on Sean's radio: the Apps page and the remote control over the cable, the page's updater over Bluetooth from a PC. Not yet: stock or your own file,

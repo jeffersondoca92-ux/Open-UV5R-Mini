@@ -77,8 +77,8 @@
       margin: 0; padding: .5rem max(16px, env(safe-area-inset-left, 0px)); background: var(--surface);
       border-bottom: 1px solid var(--rule); box-shadow: 0 6px 16px rgb(0 0 0 / .18); }
     .remote-page #link-row button { flex: 1 1 auto; min-height: 3rem; }
-    .remote-page #b-listen { flex: none; min-height: 3rem; padding-inline: .8rem; }
-    .remote-page #b-listen[hidden] { display: none; }
+    .remote-page #b-sound { flex: none; min-height: 3rem; padding-inline: .8rem; }
+    .remote-page #b-sound[hidden] { display: none; }
     .remote-page #rmsg.good { display: none; }    /* the top bar says it */
 
     /* the remote control: the screen as large as fits, the keys filling the rest */
@@ -159,6 +159,18 @@
     .remote-page #cps-noserial { font-size: .82rem; }
     .remote-page .hint { display: none; }
   }
+    /* Listen's drawer: an .app-sheet (style.css: it slides and is swiped away like the others), its parts in a column */
+    #listen-sheet { max-width: min(30rem, 100%); padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); }
+    #listen-sheet[open] { display: flex; flex-direction: column; gap: .7rem; }
+    #listen-sheet::before { flex: none; margin-bottom: 0; }
+    #listen-sheet button { min-height: 3rem; margin: 0; }
+    .listen-head, .listen-level { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+    .listen-head h2 { margin: 0; font-size: 1.1rem; }
+    #listen-db { width: 100%; margin: 0; min-height: 2.5rem; accent-color: var(--accent); }
+    .listen-steps { display: flex; gap: .5rem; }
+    #listen-eq { display: block; flex: none; width: 100%; height: 11rem; touch-action: none; cursor: ns-resize; }
+    #listen-q { width: 100%; margin: 0; min-height: 2.5rem; accent-color: var(--accent); }
+    .listen-steps button { flex: 1 1 0; }
 </style>
 </head>
 <body class="remote-page">
@@ -173,7 +185,7 @@
       <button id="b-one" type="button" class="primary">Connect</button>
     </div>
     <nav class="site-nav" aria-label="Pages">
-      <a href="index.html">About</a>
+      <a href="index.html">Home</a>
       <a href="flash.html"><span class="long">Build and flash</span><span class="short">Flash</span></a>
       <a href="remote.html#remote" id="n-remote"><span class="long">Remote control</span><span class="short">Remote</span></a>
       <a href="remote.html#apps" id="n-apps">Apps</a>
@@ -193,7 +205,7 @@
     <button id="b-cable" type="button" class="primary">Use cable</button>
     <button id="b-ble" type="button">Use Bluetooth</button>
     <button id="b-off" type="button" disabled>Disconnect</button>
-    <button id="b-listen" type="button" disabled hidden title="What the radio hears (AUDIO LINK, needs the receive-audio wire for analog)">Listen</button>
+    <button id="b-sound" type="button" disabled hidden aria-haspopup="dialog" title="What the radio hears, played here">Listen</button>
   </div>
   <p id="rmsg" class="msg"></p>
 
@@ -241,7 +253,7 @@
     <div id="a-cards"></div>
 
     <dialog id="a-sheet" class="app-sheet" aria-label="About the app">
-      <button id="a-sheet-close" type="button">Close</button>
+      <button id="a-sheet-close" type="button" aria-label="Close">×</button>
       <div id="a-sheet-body"></div>
     </dialog>
 
@@ -309,7 +321,7 @@
       <button id="cps-write" type="button" disabled>Write</button>
       <label class="ack" id="cps-backup-row"><input type="checkbox" id="cps-backup" checked> Back up first</label>
     </div>
-    <progress id="cps-prog" max="1" value="0" hidden></progress>
+    
     <p id="cps-msg" class="msg" aria-live="polite"></p>
     <p id="cps-link" class="msg">Connect at the top.</p>
     <p id="cps-noserial" class="note" hidden>This browser has neither Web Serial nor Web Bluetooth, so it cannot reach a radio here.
@@ -401,7 +413,6 @@
               <button id="bt-off" type="button" disabled>Clear</button>
               <button id="bt-dl" type="button" disabled>Download .bin</button>
             </div>
-            <progress id="bt-bar" max="1" value="0" hidden></progress>
             <p id="bmsg" class="msg" aria-live="polite"></p>
           </div>
         </div>
@@ -467,7 +478,6 @@
               <p class="small">Click or drag to turn pixels on, with Shift to turn them off. Upload sends the edited font.
                 Changing the size or the other controls above draws a font file again and drops the edits.</p>
             </div>
-            <progress id="ft-bar" max="1" value="0" hidden></progress>
             <p id="ftmsg" class="msg" aria-live="polite"></p>
             <p id="ft-slots" class="small"></p>
             <p class="small">A font whose letters would not fit the radio's line at 14 pixels is a limit of that font,
@@ -511,9 +521,10 @@
 
     <div class="rpage" data-page="help" hidden>
       <div class="rgroup">
+        <a class="ritem" href="get.html"><b>Get the app</b><span>Windows, Mac, Linux, Android</span></a>
         <a class="ritem" href="wiki/index.html"><b>Wiki</b><span>Keys, menu, apps</span></a>
         <a class="ritem" href="flash.html"><b>Build and flash</b><span>First install, by cable</span></a>
-        <a class="ritem" href="index.html"><b>About</b><span>What this is</span></a>
+        <a class="ritem" href="index.html"><b>Home</b><span>What this is</span></a>
         <a class="ritem" href="https://github.com/MegaTheLEGEND/Open-UV5R-Mini"><b>GitHub</b><span>Code, bugs, ideas</span></a>
       </div>
       <h3 class="rh">What updates what</h3>
@@ -587,6 +598,20 @@
   <a href="#channels" id="nb-channels"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>Channels</a>
   <a href="#radio" id="nb-radio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5"/></svg>Radio</a>
 </nav>
+<dialog id="listen-sheet" class="app-sheet" aria-labelledby="listen-h">
+  <div class="listen-head"><h2 id="listen-h">Listen</h2><button id="listen-close" type="button">Close</button></div>
+  <button id="b-listen" type="button" class="primary" disabled>Listen</button>
+  <label class="listen-level" for="listen-db"><span>Preamp or cut</span><output id="listen-db-out">0 dB</output></label>
+  <input id="listen-db" type="range" min="-20" max="20" step="1" value="0">
+  <div class="listen-steps"><button id="listen-down" type="button">&minus;1 dB</button><button id="listen-zero" type="button">Reset</button><button id="listen-up" type="button">+1 dB</button></div>
+  <div class="listen-level"><span>Equalizer</span><span>&plusmn;12 dB</span></div>
+  <canvas id="listen-eq" tabindex="0" role="application" aria-label="Equalizer: left and right choose a band, up and down change it"></canvas>
+  <label class="listen-level" for="listen-q"><span id="listen-band"></span><output id="listen-q-out"></output></label>
+  <input id="listen-q" type="range" min="0.5" max="8" step="0.1" aria-label="Q of the chosen band: further right is narrower">
+  <div class="listen-steps"><button id="listen-flat" type="button">Flat</button><button id="listen-voice" type="button">Clear voice</button></div>
+  <label class="ack" id="autolisten-row" hidden><input type="checkbox" id="autolisten"> Listen as soon as a radio connects</label>
+  <p class="small">Too much preamp makes loud sounds crackle.</p>
+</dialog>
 <div class="sheet-back" id="sheet-back" hidden></div>
 <button type="button" id="focus-exit" aria-label="Leave full screen">&times;</button>
 <script type="module" src="remote.js"></script>

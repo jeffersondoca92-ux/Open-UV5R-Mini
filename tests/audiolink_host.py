@@ -58,5 +58,30 @@ for name, (a, b) in parts.items():
 alone = json.loads(subprocess.run(['node', '--input-type=module', '-e', JS], input=json.dumps(lines[50:51]), check=True,
                                   capture_output=True, text=True, cwd=ROOT).stdout)[0][1]
 check(alone == dec[50][1], 'a line decodes the same without the ones before it')
+# the byte frames (Bluetooth): the same sound, no newline or carriage return inside, and fewer bytes
+raw = [bytes.fromhex(l[1:]) for l in subprocess.run([exe, 'raw'], check=True, capture_output=True, text=True).stdout.split('\n')
+       if l.startswith('&')]
+RAW_JS = """
+import { decodeLine } from './web/lib/audio.js';
+import { LineLink } from './web/lib/remote.js';
+let s = '';
+process.stdin.on('data', d => s += d).on('end', () => {
+  const link = new LineLink(), got = [], text = [];
+  link.onAudio = l => { const d = decodeLine(l); got.push(d && [d.seq, Array.from(d.samples, v => Math.round(v * 32768))]); };
+  link.onReply = l => text.push(l);
+  const all = [];                                  // as the radio sends them, a line of text between, in packets of 20 bytes
+  for (const f of JSON.parse(s)) all.push(38, ...f, 10);
+  all.push(...Buffer.from('@hello\\r\\n'));
+  for (let i = 0; i < all.length; i += 20) link.onBytes(Uint8Array.from(all.slice(i, i + 20)));
+  process.stdout.write(JSON.stringify({ got, text, bytes: all.length }));
+});
+"""
+r = json.loads(subprocess.run(['node', '--input-type=module', '-e', RAW_JS], input=json.dumps([list(f[:-1]) for f in raw]),
+                              check=True, capture_output=True, text=True, cwd=ROOT).stdout)
+check(all(len(f) == 66 and f[-1] == 10 and 10 not in f[:-1] and 13 not in f[:-1] for f in raw),
+      f'{len(raw)} byte frames of 67, none with a line end inside')
+check(r['got'] == dec, 'through the page\'s link in 20 byte packets: the same samples and counters as the text lines')
+check(r['text'] == ['hello'], 'a line of text after them still arrives')
+
 print('ALL OK' if not bad else f'{bad} FAILED')
 sys.exit(1 if bad else 0)

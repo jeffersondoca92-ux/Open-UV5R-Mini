@@ -8,13 +8,16 @@ const [apps, site] = process.argv.slice(2);
 // no network and nothing from outside: the page is this one file and its frame's messages
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'";
 const STYLE = `:root{color-scheme:light dark}body{margin:12px;font:16px system-ui,sans-serif}button,input{font:inherit;padding:6px 10px}`;
+// radio.awake(on): the phone's screen stays on while the page is up
+// radio.save(text), radio.load(): a text of the page's own, kept by the site in this browser
 // radio.send(text) -> the app's answer lines; radio.onMessage(fn) for what the app says on its own
 const BRIDGE = `const radio=(()=>{const waiting=new Map();let next=0,heard=()=>{};
 addEventListener('message',e=>{if(e.source!==parent)return;const m=e.data;
 if(m.radio==='msg')heard(m.text);else if(m.radio==='reply'){const w=waiting.get(m.id);if(!w)return;waiting.delete(m.id);
 m.error?w[1](new Error(m.error)):w[0](m.lines)}});
 return{send:text=>new Promise((res,rej)=>{const id=++next;waiting.set(id,[res,rej]);parent.postMessage({radio:'send',id,text},'*')}),
-onMessage:fn=>{heard=fn}}})();`;
+onMessage:fn=>{heard=fn},awake:on=>parent.postMessage({radio:'awake',on:!!on},'*'),save:text=>parent.postMessage({radio:'save',text:String(text)},'*'),
+load:()=>new Promise((res,rej)=>{const id=++next;waiting.set(id,[l=>res(l[0]||''),rej]);parent.postMessage({radio:'load',id},'*')})}})();`;
 
 const read = p => (existsSync(p) ? readFileSync(p, 'utf8') : '');
 const out = {};

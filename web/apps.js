@@ -8,20 +8,25 @@ import { prefetchToolchain } from './lib/build.js';
 import { cfgCode, cfgSwitches } from './lib/cfg.js';
 import { remember, recall } from './lib/buildcache.js';
 import { loadMarket, fetchApp, shelf } from './lib/market.js';
-import { roomOf, verText, systemOf, sectorSum, headOf } from './lib/patch.js';
+import { roomOf, verText, systemOf, sectorSum, headOf, modulesOf } from './lib/patch.js';
 import { loadOurs, newerOurs, ourRows, withSource, entry, fetchOurs, shelfVersion, CATS } from './lib/ours.js';
 import { buildOwn, withApp } from './lib/ownbuild.js';
 import { systemNews, appNews } from './lib/news.js';
 import { APP_ROOM, RUN_KB, appPicture, appText, appAuthor } from './lib/appinfo.js';
 import { KINDS } from './lib/ufw.js';
 import { working } from './lib/working.js';
+import { stayOn } from './lib/awake.js';
+import { countInstall, countApps, voteOf, castVote } from './lib/installs.js';
+import { loadCounts, countOf, issuesUrl, votesOf } from './lib/issues.js';
+import { idOf, modeOf, modesOf } from './lib/userapp.js';
 import { isApp, renderSwitches } from './lib/switches.js';
-import { GOOD_LAYOUT, radioInfo, askRadio, waitMenu, radioState, inSlot, bye, compare, holdBack, install, commitOf, scanArea, clearArea } from './lib/updater.js';
+import { canRun, runOnce, GOOD_LAYOUT, radioInfo, askRadio, waitMenu, radioState, inSlot, bye, compare, holdBack, install, commitOf, scanArea, clearArea } from './lib/updater.js';
 
 const $ = id => document.getElementById(id);
 const BASE = new URL('.', import.meta.url).href;
 const DAY = 24 * 3600 * 1000;
 let link = null, have = null, index = null, market = null, version = null, busy = false, own = null, ours = [];
+let counts = {};                         // the apps' issues (lib/issues.js)
 let after = () => {};                    // what to do when the radio restarts (remote.js)
 let show = 'all', search = '', cat = '', fresh = false, opened = null;   // the view, search, category ('' all), only not installed, the sheet's app
 const SHOW_MODS = new URLSearchParams(location.search).has('mods');   // apps needing a hardware change, not tried with it yet (ours.js HW)
@@ -49,6 +54,19 @@ export const updating = () => busy;
 document.addEventListener('repos-changed', () => render());
 export const radioApps = () => have?.all || null;
 export const radioHave = () => have;
+// every app the page knows that offers modes for MODULATION (the CPS, lib/modes.js): ours, then the added repositories'
+let modeList = null, modeFrom = '';
+export const modeApps = () => { const last = kept('uv5r-mode-ids'); return appModes().map(k => ({ ...k, last: last[k.app] || 0 })); };
+function appModes() {
+  const all = [...ours, ...added().map(a => (a.all.find(o => o.key === chosenSource(a.name)) || a.all[0]).app)];
+  const from = all.map(a => a.name + (a.sum || a.code.length)).join();
+  if (modeList && from === modeFrom) return modeList;
+  modeFrom = from; modeList = [];
+  for (const a of all) try {
+    if (modeOf(a.code) && !modeList.some(m => m.app === a.name)) modeList.push({ app: a.name, modes: modesOf(a.code) || [a.name.slice(0, 12)], own: idOf(a.code) });
+  } catch { /* its APP_MODES is wrong: it would not build either */ }
+  return modeList;
+}
 export const ourNames = () => ours.map(a => a.name);
 export const marketVersion = () => {       // the newest of the site's that the connected radio can run apps of
   const fits = v => !have || (v.api >>> 16 === have.api >>> 16 && (v.api & 0xFFFF) <= (have.api & 0xFFFF));
@@ -82,6 +100,7 @@ const kb = n => (n / 1024).toFixed(1) + ' KB';
 const split = v => 'src/module/map.h' in v.files;
 // the radio's build and the site's newest, as commits of the site's index
 const here = () => (index && have && commitOf(index, have.build)) || null;
+const firmwareOf = () => { const c = here(); return have ? index.releases.find(r => r.sha === c?.sha)?.tag || have.build : ''; };
 const commit = sha => index?.commits.find(c => c.sha === sha) || null;
 function apps() {
   const h = here(), v = version && commit(version.sha);
@@ -95,12 +114,13 @@ function apps() {
     : [...std.filter(x => !(x.state === 'unknown' && mine.some(o => o.name === x.name))), ...mine.filter(o => !std.some(x => x.name === o.name && x.state !== 'unknown'))];
 }
 // the chosen ones as they go to the radio, in order; gone: what is deleted first
-async function getApps(list, gone = []) {
+async function getApps(list, gone = [], once = false) {
   let now = { ...have, mods: have.mods.filter(m => !gone.includes(m)), ext: have.ext.filter(m => !gone.includes(m)), all: have.all.filter(m => !gone.includes(m)) };
   if (now.shelf) now.shelf = { ...now.shelf, free: now.shelf.of - now.ext.reduce((a, m) => a + m.sectors, 0) };
+  if (once) now.shelf = { ...now.shelf, free: now.shelf.of, max: 255 };   // it needs no room there
   const out = [];
   for (const x of list) {
-    if (!x.ours) { out.push(await fetchApp(BASE, version.sha, x.app)); continue; }
+    if (!x.ours) { out.push(x.app.id === 0 && await fmTx() ? modulesOf(await buildSystem(version.sha)).find(m => m.id === 0) : await fetchApp(BASE, version.sha, x.app)); continue; }
     const v = shelfVersion(market, have);
     let m = x.theirs ? null : await fetchOurs(BASE, v, x, now);   // someone else's is always built here
     if (!m) {
@@ -112,6 +132,8 @@ async function getApps(list, gone = []) {
   }
   return out;
 }
+// FM RADIO of a system built with FM transmit: the site's copy has none (issue 259), so it is built here
+async function fmTx() { return !own && !!+((await radioSwitches(await loadVersion(BASE, index, version.sha, log))).sw.ENABLE_APP_FMTX || 0); }
 const sentKey = x => `${x.app.id}:${x.app.crc}`;
 const sentBefore = () => { try { return JSON.parse(localStorage.getItem('uv5r-sent') || '[]'); } catch { return []; } };
 let held = new Set();                    // app ids that wait for the restart (holdBack): not sent yet
@@ -145,7 +167,7 @@ function showNews(n) {
 const kindOf = () => Object.keys(KINDS).find(k => KINDS[k].kind === have?.kind);
 
 // --- the shelf
-const BADGE = { installed: 'Installed', update: 'Update', available: '', old: 'Needs newer system', builtin: 'Part of the system', unknown: 'Installed' };
+const BADGE = { installed: 'Installed', update: 'Update', available: '', old: 'Needs newer system', classic: 'Needs classic Bluetooth', builtin: 'Part of the system', unknown: 'Installed' };
 
 function wanted(x) {
   const t = search.trim().toLowerCase();
@@ -157,6 +179,12 @@ const canUpdate = x => x.state === 'update' || (x.state === 'old' && x.mod && !x
 // the one line under an app's name in the list: the first sentence of what it says, without a leading "Experimental"
 const summary = x => (x.text.replace(/^Experimental[^.:]*[.:]\s*/i, '').split(/(?<=[.!?])\s|[:;]\s/)[0] || '').replace(/[.:;]$/, '');
 
+// a link to one app: remote.html#apps/simple-home. The address follows the open sheet, and an address with a name opens it
+const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const linkedApp = () => { const [tab, name] = location.hash.slice(1).split('/'); return tab === 'apps' && name ? name.toLowerCase() : null; };
+let linked = linkedApp();                // asked for by the address, and not shown yet (the list may still be loading)
+const address = hash => history.replaceState(history.state, '', hash);
+
 // an app in the list: one row. A tap on it opens the sheet with everything (card)
 function row(x) {
   const r = el('div', 'app-row' + (picked.has(x.id) ? ' picked' : '')), b = el('button', 'app-line'), t = el('span', 'app-lines');
@@ -167,12 +195,15 @@ function row(x) {
   if (x.bt) tags.append(el('i', null, 'BT'));
   if (hasPage(x.name)) tags.append(el('i', null, 'web page'));
   if (x.state === 'old') tags.append(el('i', 'w', 'needs newer system'));
+  if (x.state === 'classic') tags.append(el('i', 'w', 'needs classic Bluetooth'));
   if (x.state === 'builtin') tags.append(el('i', null, 'built in'));
   if (x.theirs) tags.append(el('i', null, 'from ' + x.label));
+  if (tracked(x)) tags.append(issuesSign(x));
   t.append(el('span', 'app-name', x.title), el('span', 'app-sum', summary(x)), tags);
   b.type = 'button';
   b.append(appPicture(x), t);
-  b.onclick = () => { opened = x.id; render(); $('a-sheet').showModal(); };
+  // its own entry in the history, so Back (a phone's, the Android app's) closes the drawer
+  b.onclick = () => { opened = x.id; history.pushState({ drawer: true }, '', '#apps/' + slug(x.name)); render(); $('a-sheet').showModal(); };
   r.append(b);
   const main = actions(x).find(a => a.main);
   if (main) r.append(main.button);
@@ -186,7 +217,9 @@ function actions(x) {
     const on = picked.get(x.id) === what, e = el('button', on ? '' : what === 'add' && text !== 'Reinstall' ? 'primary' : '', on ? 'Undo' : text);
     e.type = 'button'; e.disabled = busy || !have;
     if (!have) e.title = 'Connect a radio first';
-    e.setAttribute('aria-label', (on ? 'Undo: ' : '') + text + ' ' + x.title);
+    const size = !on && what === 'add' && x.app.size ? kb(x.app.size) : '';
+    if (size) e.append(el('small', null, size));
+    e.setAttribute('aria-label', (on ? 'Undo: ' : '') + text + ' ' + x.title + (size && ', ' + size));
     e.onclick = () => {
       if (!on && x.repo && what === 'add' && !confirm(`${x.title} is from ${x.from}, not checked by us. An app can hang the radio, change its memory or transmit. ${text} it?`)) return;
       on ? picked.delete(x.id) : picked.set(x.id, what); $('a-sheet').close(); render();
@@ -195,6 +228,16 @@ function actions(x) {
   };
   if (x.state === 'available') btn('Install', 'add');
   if (x.state === 'old' && !x.mod && !x.ours && canSystem()) btn('Install', 'add');
+  if (x.state === 'available' && canRun(have)) {   // without installing it
+    const e = el('button', '', 'Run once');
+    e.type = 'button'; e.disabled = busy; e.title = 'Without installing. Gone when other apps need its place or the radio is switched off.';
+    e.setAttribute('aria-label', 'Run ' + x.title + ' once, without installing');
+    e.onclick = () => {
+      if (x.repo && !confirm(`${x.title} is from ${x.from}, not checked by us. An app can hang the radio, change its memory or transmit. Run it?`)) return;
+      $('a-sheet').close(); runNow(x);
+    };
+    out.push({ button: e, main: false });
+  }
   if (x.state === 'update') btn(x.moves || (x.move && x.mod.ver >= x.app.ver) ? 'Move' : 'Update', 'add');
   if (x.mod && have) {                     // start it on the radio; with a page of its own, that opens here too
     const e = el('button', '', 'Open');
@@ -224,6 +267,65 @@ function sourceChoice(x) {
   return l;
 }
 
+// ours only: someone else's app has its own repository's issues
+const tracked = x => !x.repo && !x.theirs && x.state !== 'unknown';
+// drawn here, 16 units wide: GitHub's sign for an open issue, a circle with a dot; a thumb up, turned over for down
+const ISSUE = '<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/>';
+const THUMB = '<path d="M1.5 7h2.6v7H1.5zM4.1 7.4 7.3 1.6c1.2-.1 2 .8 1.8 2L8.7 6h4c1 0 1.7.9 1.5 1.9l-1 4.8c-.2.8-.8 1.3-1.6 1.3H6.4c-.9 0-1.5-.3-2.3-.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>';
+function iconed(cls, svg, n, say, href) {
+  const e = el(href ? 'a' : 'span', cls);
+  e.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${svg}</svg>`;
+  if (n) e.append(String(n));
+  e.setAttribute('aria-label', say); e.title = say;
+  if (href) { e.href = href; e.target = '_blank'; e.rel = 'noopener'; } else e.setAttribute('role', 'img');
+  return e;
+}
+// always there; its number only when the counts came (0 then is a real 0)
+function issuesSign(x, href) {
+  const n = countOf(counts, x.name).open, known = Object.keys(counts).length > 0;
+  return iconed('app-issues', ISSUE, known ? String(n) : '', known ? n === 1 ? '1 open issue' : n + ' open issues' : 'Issues', href);
+}
+// the two thumbs: one tap, one vote for each browser and app (lib/installs.js). The counts come hourly, so a vote cast
+// in this visit is added by hand
+const justCast = new Map();              // name -> 'up' | 'down'
+function thumbs(x) {
+  const make = dir => {
+    const b = el('button', 'thumb' + (dir === 'down' ? ' down' : '')), mine = voteOf(x.name);
+    const n = votesOf(counts, x.name)[dir] + (justCast.get(x.name) === dir ? 1 : 0);
+    b.type = 'button';
+    b.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${THUMB}</svg>`;
+    if (n) b.append(String(n));
+    b.title = (dir === 'up' ? 'It works on my radio' : 'It does not work on my radio') + (mine ? mine === dir ? ' (your vote)' : ' (you voted the other way)' : '');
+    b.setAttribute('aria-label', `${b.title}: ${n}`);
+    b.setAttribute('aria-pressed', mine === dir);
+    b.disabled = !!mine;
+    b.onclick = async () => {
+      justCast.set(x.name, dir);
+      const sent = castVote(x.name, dir);        // marks the vote before it waits, so the redraw sees it
+      group.replaceChildren(make('up'), make('down'));
+      await sent;
+    };
+    return b;
+  };
+  const group = el('span', 'thumbs');
+  group.append(make('up'), make('down'));
+  return group;
+}
+function reports(x) {
+  const p = el('p', 'app-reports');
+  p.append(issuesSign(x, issuesUrl(x.name)), thumbs(x));
+  return p;
+}
+
+// a feature the app uses and the radio's firmware has switched off: one line, and a button that opens the Features window with it ticked
+function featureHelp(text, name) {
+  const d = el('div', 'app-warn app-need'), go = el('button', 'primary', 'Turn it on');
+  go.type = 'button'; go.disabled = busy || !have || !!own;
+  go.onclick = () => { $('a-sheet').close(); openOptions(name); };
+  d.append(el('span', null, text), go);
+  return d;
+}
+
 function card(x) {
   const c = el('article', 'app-card' + (picked.has(x.id) ? ' picked' : '')), b = el('div', 'app-body');
   const head = el('div', 'app-head');
@@ -241,25 +343,29 @@ function card(x) {
   if (x.move) bits.push('moving it makes room in the main flash');
   if (x.moves) bits.push('the apps of the external flash run in its place');
   if (x.other) bits.push('built a little differently from the site\'s');
+  if (x.state === 'classic') b.append(featureHelp('Needs Classic Bluetooth. It is off on this radio.', 'ENABLE_BT_CLASSIC'));
+  else if (x.noFmtx && x.state !== 'old') b.append(featureHelp('FM broadcast is off on this radio.', 'ENABLE_APP_FMTX'));
   if (x.bt) bits.push('needs a system built with Bluetooth');
   const meta = el('p', 'app-meta', bits.join(' · '));
   meta.append(...appAuthor(x.author));
   b.append(meta);
+  const side = el('div', 'app-side');       // the buttons, beside the picture
+  if (tracked(x)) side.append(reports(x));
   if (x.sources) b.append(sourceChoice(x));
   const acts = el('div', 'app-acts');
   acts.append(...actions(x).map(a => a.button));
-  if (acts.childNodes.length) b.append(acts);
+  if (acts.childNodes.length) side.append(acts);
   if (x.state === 'update') {
     const n = x.move ? [] : newsLines(x);
     if (n.length) head.after(el('p', 'app-new', 'New: ' + n.join('. ')));
   }
-  c.append(appPicture(x), b);
+  c.append(zoomable(appPicture(x), x.title), side, b);
   return c;
 }
 
 function render() {
-  // Listen (remote.js) only with the AUDIO LINK app in the radio
-  document.getElementById('b-listen').hidden = !have?.all.some(m => m.name === 'AUDIO LINK');
+  // Listen (remote.js): the system sends the sound by itself, the AUDIO LINK app is not needed for it
+  document.getElementById('b-sound').hidden = !have;
   const list = apps(), box = $('a-cards');
   for (const id of [...picked.keys()]) if (!list.some(x => x.id === id && (picked.get(id) === 'remove' ? x.mod : x.state === 'available' || x.state === 'update' || x.state === 'old' || x.other || x.swap))) picked.delete(id);
   const p = have ? pending() : { system: false, ups: [] }, ups = p.ups, free = list.filter(x => x.state === 'available');
@@ -315,9 +421,12 @@ function render() {
   }
   for (const e of $('p-apps').querySelectorAll('[data-view]')) e.classList.toggle('away', !e.dataset.view.split(' ').includes(show));
   // the sheet shows the app as it is now
+  const asked = linked && list.find(a => slug(a.name) === linked);
+  if (asked) { opened = asked.id; linked = null; }
   const x = opened != null && list.find(a => a.id === opened);
-  $('a-sheet-body').textContent = '';
-  if (x) $('a-sheet-body').append(card(x)); else if ($('a-sheet').open) $('a-sheet').close();
+  // closed: what it showed stays while it slides out
+  if (x) $('a-sheet-body').replaceChildren(card(x)); else if ($('a-sheet').open) $('a-sheet').close();
+  if (asked && !$('a-sheet').open) $('a-sheet').showModal();
   // the radio
   $('a-off').hidden = !!have; $('a-on').hidden = !have;
   if (have) {
@@ -354,7 +463,7 @@ function render() {
   // what waits
   const n = picked.size, adds = [...picked.values()].filter(v => v === 'add').length;
   $('a-cart').hidden = !n || !have;
-  $('a-cart-text').textContent = [adds && `${adds} to install or update`, n - adds && `${n - adds} to delete`].filter(Boolean).join(', ');
+  if (n) $('a-cart-text').textContent = [adds && `${adds} to install or update`, n - adds && `${n - adds} to delete`].filter(Boolean).join(', ');
   $('a-apply').disabled = $('a-clear').disabled = busy;
   for (const id of ['a-sys', 'a-version', 'a-file', 'a-sysver']) $(id).disabled = busy || (id === 'a-sys' && !have);
   $('a-opts').disabled = busy || !have || !!own;   // a firmware.bin of one's own is built already
@@ -376,13 +485,10 @@ function systemLine() {
 async function run(fn, title = 'Updating the radio') {
   if (busy || !link) return;
   busy = true; render(); working.begin(title, $('amsg').textContent);
-  let awake = null;                      // a phone's screen going off would stop the transfer
-  try { awake = await navigator.wakeLock?.request('screen'); } catch { /* not allowed now */ }
   try { await fn(); } catch (e) {
     msg('Not done: ' + e.message, 'bad'); log('Not done: ' + e.message);
     if (/memory in use/.test(e.message)) await foreignLook();
   }
-  try { await awake?.release(); } catch { /* */ }
   working.end();
   busy = false; $('abar').hidden = true; render();
 }
@@ -435,11 +541,20 @@ function sent(system, more = 0) {
     (more ? ` Then press MENU on it again for ${more} app update${more > 1 ? 's' : ''}: sent after, so their settings stay.` : '')
     : 'Done. The radio restarts.', 'good');
   picked.clear();
+  untilBack();
   setTimeout(() => after(system), 1500);
 }
 
+// the phone's screen stays on until the radio is back: it is reached again only with the page in sight
+let back = () => {};
+function untilBack() {
+  back();
+  const free = stayOn(), t = setTimeout(free, 120000);
+  back = () => { clearTimeout(t); free(); };
+}
+
 // the picked changes: deletes first, then the rest, one restart
-const apply = () => run(async () => {
+const applyNow = () => run(async () => {
   const list = apps().filter(x => picked.has(x.id));
   const gone = list.filter(x => picked.get(x.id) === 'remove').map(x => x.mod), add = list.filter(x => picked.get(x.id) === 'add');
   msg('Getting the apps…');
@@ -450,13 +565,46 @@ const apply = () => run(async () => {
     await menu(true, mods.length + more.length, version.name, newsOf({ ...p, ups: [...add, ...ups] }));
     await holding(async () => sendSystem(await buildSystem(version.sha), [...mods, ...more], gone), [...add, ...ups]);
     remember1([...add, ...ups]);
+    counted(add);
     return;
   }
   await menu(false, list.length, list.length === 1 ? (gone.length ? 'DELETE ' : '') + list[0].name : mods.length ? version.name : 'DELETE APPS', mods.length ? newsOf({ system: false, ups: add }) : gone.length > 1 ? gone.map(m => m.name) : []);
   msg(mods.length ? 'Sending. Keep the radio on.' : 'Deleting.');
   await install(link, have, null, { system: false, mods, removes: gone, log, progress: bar });
   remember1(add);
+  counted(add);
   sent(false);
+});
+// the statistics: apps of ours that the radio did not have (lib/installs.js)
+const counted = list => countApps(list.filter(x => !x.theirs && !x.mod).map(x => x.name));
+
+// The bar at the bottom moves to the middle and becomes the progress window, its Apply button the progress bar. Where
+// the browser cannot do that (no view transitions), or motion is off, the window just opens.
+function apply() {
+  if (busy || !link || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return applyNow();
+  const cart = $('a-cart'), go = $('a-apply'), named = [[cart, 'workbox'], [go, 'workgo']];
+  const name = on => named.forEach(([e, n]) => { e.style.viewTransitionName = on ? n : ''; });
+  document.documentElement.classList.add('morphing');
+  name(true);
+  const t = document.startViewTransition(() => {
+    name(false);
+    applyNow();                                  // not waited for: it opens the window at once
+    working.progress(0, 1);
+    const pop = document.querySelector('dialog.working');
+    named.splice(0, 2, [pop, 'workbox'], [pop.querySelector('.bar'), 'workgo']);
+    name(true);
+  });
+  t.finished.finally(() => { name(false); document.documentElement.classList.remove('morphing'); });
+}
+
+// opens an app on the radio without installing it: it takes no room and saves nothing
+const runNow = x => run(async () => {
+  msg('Getting the app…');
+  const [m] = await getApps([x], [], true);
+  await menu(false, 1, 'RUN: ' + x.name);
+  msg('Sending. Keep the radio on.');
+  await runOnce(link, m, { log, progress: bar });
+  msg(`${x.title} is open on the radio. It stays in the radio's menu until other apps need its place or you switch the radio off.`, 'good');
 });
 
 // apps of people's own (make.js, sources.js): built for this radio already
@@ -508,6 +656,10 @@ async function radioSwitches(v) {
   if (!sw) sw = (await recall(have.sum))?.switches;     // or this browser built it
   const known = !!sw;
   sw = { ...(sw || {}) };
+  if ('caps' in have) for (const [k, bit] of [['ENABLE_BT_CLASSIC', 0x20], ['ENABLE_APP_FMTX', 0x100]]) {     // these two the radio says itself
+    const f = v.features.find(x => x.name === k), on = have.caps & bit ? 1 : 0;
+    if (f && on === +f.default) delete sw[k]; else sw[k] = on;
+  }
   for (const k of Object.keys(sw)) if (!v.features.some(f => f.name === k)) delete sw[k];
   return { sw, known };
 }
@@ -630,6 +782,8 @@ async function sendSystem(image, mods = null, removes = []) {
   held = new Set(split.held.map(m => m.id));
   msg('Sending. Keep the radio on.');
   await install(link, have, c, { system: c.system, mods: split.now, removes, old, log, progress: bar });
+  // counted when the radio comes back running it (connected), not when it was only sent
+  if (c.system) keep('uv5r-updating', 'now', { sum: sectorSum(c.sys), kind: kindOf(), at: Date.now() });
   sent(c.system, split.held.length);
 }
 
@@ -637,9 +791,12 @@ const updateSystem = (chosen = null) => run(async () => {
   const image = await buildSystem(undefined, chosen), c = compare(have, image), p = pending();
   const site = !own && version?.sha === p.sha;          // the apps come as the site has them, so nothing is left to update after
   const ups = site ? apps().filter(x => x.mod && (x.state === 'update' || (x.state === 'old' && !x.ours))) : [];
-  const n = site ? ups.length : c.changed.length;
+  // FM RADIO comes from the image when transmit is in it or goes out of it (Radio options): its version is the same then
+  const fm = site && c.changed.find(m => m.id === 0), tx = fm && (await fmTx() || !!+(chosen?.ENABLE_APP_FMTX || 0));
+  if (tx) ups.splice(0, ups.length, ...ups.filter(x => x.app.id !== 0));
+  const n = site ? ups.length + (tx ? 1 : 0) : c.changed.length;
   if (!c.system && !n) { msg('The radio has exactly this already.', 'good'); return; }
-  const mods = site ? await getApps(ups) : null;
+  const mods = site ? [...await getApps(ups), ...(tx ? [fm] : [])] : null;
   await menu(c.system, n, c.head.build.slice(0, 20), own ? [] : newsOf({ ...p, system: c.system, ups }));
   await sendSystem(image, mods);
   remember1(ups);
@@ -647,9 +804,14 @@ const updateSystem = (chosen = null) => run(async () => {
 
 // --- Radio options: the version chosen under System, built with other switches, and what changed sent
 let opts = null;                         // while the window is open: {sw, list}
-async function openOptions() {
+async function openOptions(want = '') {       // want: a switch to turn on, already ticked
   if (busy || !have || own) return;
   try {
+    if (want) {                          // for an app: not with a system older than the radio's, which may not run it
+      const m = market?.versions.filter(o => (o.api & 0xFFFF) >= (have.api & 0xFFFF)).pop();
+      const at = market?.versions.find(o => $('a-sysver').value === o.sha);
+      if (m && (!at || (at.api & 0xFFFF) < (have.api & 0xFFFF)) && [...$('a-sysver').options].some(o => o.value === m.sha)) $('a-sysver').value = m.sha;
+    }
     const v = await loadVersion(BASE, index, $('a-sysver').value, log);
     if (!split(v)) throw new Error('that version is from before updates in parts: it needs a full cable update');
     const { sw, known } = await radioSwitches(v), list = v.features.filter(f => !isApp(f));
@@ -665,6 +827,9 @@ async function openOptions() {
       if (needs) needs.textContent = what;
     }
     $('a-optpop').showModal();
+    const box = want && $('ot-' + want);
+    if (box) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); if (known) box.closest('[id^="od-"]')?.scrollIntoView({ block: 'center' }); else $('a-optver').scrollIntoView(); }   // not known: the warning at the top has to be read
+    else if (want) $('a-optwarn').after(el('p', 'msg warn', 'This version has no such switch: choose a newer one under System.'));
   } catch (e) { msg('Radio options: ' + e.message, 'bad'); }
 }
 function sendOptions() {
@@ -718,8 +883,12 @@ async function offer() {
   const what = [newer && `Version ${name} is out`, ups.length && `${ups.length} app${ups.length > 1 ? 's have' : ' has'} an update`].filter(Boolean).join(', ');
   if (later[name] && Date.now() - later[name] < DAY) { msg(`${what}. You chose later on the radio today.`); return; }
   msg(`${what}. Press MENU on the radio to install.`);
-  await askRadio(link, newer, ups.length, name, newsOf(p));
-  const l = link, r = await waitMenu(l, () => link === l && !busy, 90000);
+  const l = link, free = stayOn();                     // looking at the radio, not at the phone
+  let r = 'gone';
+  try {
+    await askRadio(l, newer, ups.length, name, newsOf(p));
+    r = await waitMenu(l, () => link === l && !busy, 90000);
+  } finally { free(); }
   if (r === 'no') { try { localStorage.setItem('uv5r-later', JSON.stringify({ [name]: Date.now() })); } catch { /* */ } msg('Later was chosen on the radio.'); }
   if (link !== l || busy) return;
   if (r !== 'go') { await bye(l); return; }
@@ -757,6 +926,7 @@ const ready = (async () => {
   $('a-sysver').value = version?.sha || index?.head || '';
   setTimeout(listBranches);
   render();
+  loadCounts().then(c => { counts = c; render(); });
   if (index) setTimeout(() => prefetchToolchain(BASE), 3000);   // once the page is up
 })();
 
@@ -772,6 +942,11 @@ export async function connected(l, restarted) {
   }
   if (link !== l) return;
   have.sha = here()?.sha;                 // for a version the market has no built apps of
+  const up = kept('uv5r-updating').now;
+  if (up && up.sum === have.sum && Date.now() - up.at < DAY) { keep('uv5r-updating', 'now', null); countInstall('update', up.kind); }
+  // the numbers apps with modes have here: one deleted and installed again gets its own back, and channels keep their mode
+  have.last = kept('uv5r-mode-ids');
+  for (const m of have.ext) if (have.last[m.name] !== m.id && appModes().some(k => k.app === m.name)) keep('uv5r-mode-ids', m.name, have.last[m.name] = m.id);
   if (have.layout < GOOD_LAYOUT) {
     have = null;
     msg('This build writes apps to the wrong place. Flash the newest build by cable once.', 'bad');
@@ -779,7 +954,8 @@ export async function connected(l, restarted) {
     return;
   }
   render();
-  offer().catch(e => { if (link === l) msg(e.message); });
+  offer().catch(e => { if (link === l) msg(e.message); });   // holds the screen itself while it asks
+  back();
 }
 
 export function disconnected() { fresh = false; link = have = foreign = opts = null; $('a-optpop').close(); picked.clear(); msg(''); $('a-foreign').hidden = true; render(); }
@@ -787,7 +963,21 @@ export function disconnected() { fresh = false; link = have = foreign = opts = n
 for (const id of ['all', 'in', 'up']) $('f-' + id).addEventListener('click', () => { show = id; if (id === 'all') cat = ''; render(); scrollTo(0, 0); });
 $('a-sheet-close').addEventListener('click', () => $('a-sheet').close());
 $('a-sheet').addEventListener('click', e => { if (e.target === $('a-sheet')) $('a-sheet').close(); });   // a tap beside it
-$('a-sheet').addEventListener('close', () => { opened = null; });
+swipeAway($('a-sheet'));
+swipeAway($('listen-sheet'));                           // remote.js's drawer, the same way
+$('a-sheet').addEventListener('close', () => {
+  opened = null;
+  if (history.state?.drawer) history.back(); else if (linkedApp()) address('#apps');
+});
+addEventListener('popstate', () => {          // Back: the large picture first, then the drawer
+  const zoom = document.querySelector('dialog.zoom');
+  if (zoom && !history.state?.zoom) zoom.click();
+  else if (!history.state?.drawer && $('a-sheet').open) $('a-sheet').close();
+});
+addEventListener('hashchange', () => {
+  linked = linkedApp();
+  if (linked) render(); else if ($('a-sheet').open) $('a-sheet').close();
+});
 $('a-search').addEventListener('input', e => { search = e.target.value; render(); });
 $('a-apply').addEventListener('click', apply);
 $('a-clear').addEventListener('click', () => { picked.clear(); render(); });
@@ -799,7 +989,7 @@ $('a-sysver').addEventListener('change', e => {
   if (e.target.value.startsWith('branch:')) pickBranch(e.target.value.slice(7)); else render();
 });
 $('a-sys').addEventListener('click', () => updateSystem());
-$('a-opts').addEventListener('click', openOptions);
+$('a-opts').addEventListener('click', () => openOptions());
 $('a-optclose').addEventListener('click', () => $('a-optpop').close());
 $('a-optsend').addEventListener('click', sendOptions);
 $('a-fgn-ok').addEventListener('change', e => { $('a-fgn-erase').disabled = !e.target.checked; });
@@ -819,3 +1009,72 @@ $('a-file').addEventListener('change', async e => {
   own = img;
   render();
 });
+
+// the drawer follows a finger (or the mouse) down, and closes when let go far enough or fast; else it goes back
+function swipeAway(sheet) {
+  let from = null, when = 0, down = 0, dragged = false;
+  const start = (y, e) => { if (sheet.scrollTop <= 0 && !e.target.closest('input, canvas')) { from = y; when = performance.now(); down = 0; dragged = false; } };   // a slider or the equalizer is not a swipe
+  const move = (y, e) => {
+    if (from === null) return;
+    down = Math.max(0, y - from);
+    if (!dragged && down < 6) return;
+    dragged = true;
+    if (e.cancelable) e.preventDefault();                  // the page must not scroll or select meanwhile
+    sheet.style.transition = 'none';
+    sheet.style.translate = `0 ${down}px`;
+  };
+  const stop = () => {
+    if (from === null) return;
+    from = null;
+    if (!dragged) return;
+    sheet.style.transition = sheet.style.translate = '';
+    if (down > sheet.offsetHeight / 4 || down / (performance.now() - when) > 0.6) sheet.close();
+  };
+  sheet.addEventListener('touchstart', e => start(e.touches[0].clientY, e), { passive: true });
+  sheet.addEventListener('touchmove', e => move(e.touches[0].clientY, e), { passive: false });
+  sheet.addEventListener('touchend', stop);
+  sheet.addEventListener('touchcancel', stop);
+  sheet.addEventListener('mousedown', e => { if (!e.button) start(e.clientY, e); });
+  addEventListener('mousemove', e => move(e.clientY, e));
+  addEventListener('mouseup', stop);
+  // letting go of a drag is not a tap on what is under it
+  sheet.addEventListener('click', e => { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
+}
+
+// a tap on the drawer's screenshot: it grows from where it is to the middle of the screen; a tap anywhere puts it back
+function zoomable(pic, title) {
+  if (pic.tagName !== 'IMG') return pic;          // a drawn tile has nothing more to show
+  pic.tabIndex = 0;
+  pic.setAttribute('role', 'button');
+  pic.title = 'Look closer';
+  const open = () => {
+    const box = el('dialog', 'zoom'), big = el('img');
+    big.src = pic.src; big.alt = pic.alt || title;
+    box.append(big);
+    document.body.append(box);
+    box.showModal();
+    history.pushState({ ...history.state, zoom: true }, '');
+    // from the small picture's place and size to its own
+    const small = () => {
+      const a = pic.getBoundingClientRect(), b = big.getBoundingClientRect();
+      return `translate(${a.x + a.width / 2 - b.x - b.width / 2}px, ${a.y + a.height / 2 - b.y - b.height / 2}px) scale(${a.width / b.width})`;
+    };
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches, how = { duration: still ? 0 : 250, easing: 'cubic-bezier(.2, .8, .2, 1)' };
+    big.animate([{ transform: small() }, { transform: 'none' }], how);
+    let going = false;
+    const close = e => {
+      e.preventDefault();
+      if (going) return;
+      going = true;
+      if (history.state?.zoom) history.back();
+      box.classList.add('going');
+      big.animate([{ transform: 'none' }, { transform: pic.isConnected ? small() : 'scale(.5)' }], { ...how, fill: 'forwards' })
+        .finished.then(() => { box.close(); box.remove(); });
+    };
+    box.addEventListener('click', close);
+    box.addEventListener('cancel', close);          // Escape
+  };
+  pic.addEventListener('click', open);
+  pic.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  return pic;
+}
